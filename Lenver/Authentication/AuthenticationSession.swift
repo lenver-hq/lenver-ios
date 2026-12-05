@@ -278,8 +278,9 @@ actor AuthenticationSession {
         }
     }
 
-    func invalidate(expectedGeneration: Int? = nil) async {
+    func invalidate(expectedGeneration: Int? = nil, rejectedAccessToken: String? = nil) async {
         if let expectedGeneration, generation != expectedGeneration { return }
+        if let rejectedAccessToken, tokens?.accessToken != rejectedAccessToken { return }
         passwordEmail = nil
         linkOperationID = nil
         generation += 1

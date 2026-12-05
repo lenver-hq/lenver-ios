@@ -5,6 +5,7 @@ struct MvpRecoveryView: View {
     let entry: MvpCheckEntry
     let base: MvpAccountSummary.Base
     let zone: TimeZone
+    let onCompletion: (MvpRecoveryReceipt) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var amount = ""
@@ -16,15 +17,24 @@ struct MvpRecoveryView: View {
     @State private var externalReference = ""
     @State private var evidence = ""
     @State private var review: Review?
+    @State private var finalReview: FinalReview?
     @State private var selected: Movement?
     @State private var loading = false
     @State private var error: String?
     @State private var showingHistory = false
-    @State private var confirmation: MvpRecoveryConfirmation.Action?
+    @State private var receipt: MvpRecoveryReceipt?
 
     private struct Review {
         let input: MvpRecoveryInput
         let preview: MvpRecoveryPreview
+    }
+
+    private struct FinalReview {
+        let input: MvpRecoveryInput
+        let preview: MvpRecoveryPreview
+        let action: MvpRecoveryConfirmation.Action
+        let movement: Movement?
+        let evidence: String
     }
 
     fileprivate struct Movement: Identifiable {
@@ -45,51 +55,41 @@ struct MvpRecoveryView: View {
         }
     }
 
-    init(model: MvpAccountViewModel, entry: MvpCheckEntry, base: MvpAccountSummary.Base, zone: TimeZone) {
+    init(model: MvpAccountViewModel, entry: MvpCheckEntry, base: MvpAccountSummary.Base, zone: TimeZone,
+         onCompletion: @escaping (MvpRecoveryReceipt) -> Void) {
         self.model = model
         self.entry = entry
         self.base = base
         self.zone = zone
-        _day = State(initialValue: entry.receipt.referenceAt)
+        self.onCompletion = onCompletion
+        _day = State(initialValue: entry.receipt.referenceAt.date)
     }
 
     var body: some View {
         Form {
-            Section {
-                MvpCheckAmount(
-                    model.hasPendingRecovery ? "Divergência na última consulta" : "Divergência restante no corte",
-                    minor: review?.preview.remainingDifferenceMinor ?? entry.remainingDifferenceMinor, showSign: true
-                )
-            }
-            if model.hasPendingRecovery {
-                Section("Envio pendente") {
-                    Text(model.message ?? "Aguardando confirmação do envio.")
-                    Button("Recuperar envio") { Task { await retry() } }
-                        .accessibilityIdentifier("mvp.recovery.retry")
-                        .disabled(model.busy)
+            if let receipt {
+                Section("Recibo de recuperação") {
+                    LabeledContent("Identificador do recibo", value: receipt.id.uuidString)
+                        .accessibilityIdentifier("mvp.recovery.receipt")
+                    LabeledContent("Identificador da despesa", value: receipt.transactionId.uuidString)
+                    LabeledContent("Revisão da conta", value: receipt.revision)
+                    Button("Concluir") { dismiss() }
+                        .accessibilityIdentifier("mvp.recovery.done")
                 }
-            } else if let review {
-                reviewSections(review)
             } else {
-                inputSections
-            }
-            if let error { Text(error).accessibilityIdentifier("mvp.recovery.error") }
-            if loading || model.busy { ProgressView("Consultando recuperação…") }
-            if !model.hasPendingRecovery {
-                Button("Adiar decisão") { dismiss() }
-                    .accessibilityIdentifier("mvp.recovery.defer")
-                    .disabled(model.busy)
+                investigationSections
             }
         }
         .navigationTitle("Investigar divergência")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(model.busy && finalReview != nil && receipt == nil)
         .environment(\.timeZone, zone)
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $showingHistory) {
             if let review {
                 MvpRecoveryHistory(
                     model: model, accountID: entry.receipt.accountId, revision: review.preview.revision,
-                    reference: entry.receipt.referenceAt, zone: zone
+                    reference: entry.receipt.referenceAt.date, zone: zone
                 ) { movement in
                     selected = movement
                     showingHistory = false
@@ -97,28 +97,47 @@ struct MvpRecoveryView: View {
                 .concealWhenInactive()
             }
         }
-        .confirmationDialog(
-            confirmation == .link ? "Vincular lançamento existente?" : "Registrar despesa distinta?",
-            isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
-            titleVisibility: .visible,
-            presenting: confirmation
-        ) { action in
-            Button(action == .link ? "Confirmar vínculo" : "Confirmar despesa distinta") {
-                Task { await confirm(action) }
-            }
-            Button("Cancelar", role: .cancel) {}
-        } message: { action in
-            if action == .link, let selected {
-                Text("\(selected.title), \(MvpAccountViewModel.money(selected.amount)). O saldo atual permanece igual.")
-            } else if let review {
-                Text("Uma nova despesa de \(MvpAccountViewModel.money(review.input.amountMinor)) será registrada na sua conta.")
-            }
-        }
         .onChange(of: error) { _, error in
             if let error { AccessibilityNotification.Announcement(error).post() }
         }
-        .onChange(of: model.recoveryReceipt?.id) { _, _ in
-            if model.recoveryReceipt?.checkId == entry.id { dismiss() }
+        .onChange(of: evidence) { finalReview = nil }
+        .onChange(of: selected?.id) { finalReview = nil }
+        .onDisappear {
+            if let receipt { onCompletion(receipt) }
+        }
+    }
+
+    @ViewBuilder
+    private var investigationSections: some View {
+        Section("Conferência de saldo") {
+            Text(entry.receipt.referenceAt.date, format: .dateTime.day().month().year().hour().minute().second())
+                .environment(\.timeZone, zone)
+            MvpCheckAmount("Saldo informado", minor: entry.receipt.observedMinor)
+            MvpCheckAmount("Saldo calculado na conferência", minor: entry.receipt.originalCalculatedMinor)
+            MvpCheckAmount(
+                model.hasPendingRecovery ? "Divergência na última consulta" : "Divergência restante no corte",
+                minor: finalReview?.preview.remainingDifferenceMinor ?? review?.preview.remainingDifferenceMinor ?? entry.remainingDifferenceMinor,
+                showSign: true
+            )
+        }
+        if model.hasPendingRecovery {
+            Section("Envio pendente") {
+                Text(model.message ?? "Aguardando confirmação do envio.")
+                    .accessibilityIdentifier("mvp.recovery.pending")
+            }
+        } else if let finalReview {
+            finalReviewSections(finalReview)
+        } else if let review {
+            reviewSections(review)
+        } else {
+            inputSections
+        }
+        if let error { Text(error).accessibilityIdentifier("mvp.recovery.error") }
+        if loading || model.busy { ProgressView("Consultando recuperação…") }
+        if !model.hasPendingRecovery {
+            Button("Adiar decisão") { dismiss() }
+                .accessibilityIdentifier("mvp.recovery.defer")
+                .disabled(model.busy || loading)
         }
     }
 
@@ -128,7 +147,7 @@ struct MvpRecoveryView: View {
             TextField("Valor em reais", text: $amount)
                 .keyboardType(.decimalPad)
                 .accessibilityIdentifier("mvp.recovery.amount")
-            DatePicker("Dia da despesa", selection: $day, in: base.coverageStart...entry.receipt.referenceAt, displayedComponents: .date)
+            DatePicker("Dia da despesa", selection: $day, in: base.coverageStart.date...entry.receipt.referenceAt.date, displayedComponents: .date)
                 .accessibilityIdentifier("mvp.recovery.day")
             TextField("Hora, se conhecida (HH:mm:ss)", text: $time)
                 .keyboardType(.numbersAndPunctuation)
@@ -179,8 +198,15 @@ struct MvpRecoveryView: View {
                 LabeledContent("Referência externa", value: "\(source) · \(reference)")
             }
             if let dateError = dateMessage(review.preview.dateStatus) { Text(dateError) }
-            if review.preview.existingRecovery != nil {
+            if let existingRecovery = review.preview.existingRecovery {
                 Text("A referência externa já identifica uma recuperação. Confira o lançamento no histórico ou revise a referência.")
+                NavigationLink("Trilha de atribuições") {
+                    MvpAttributionHistoryView(
+                        model: model, accountID: entry.receipt.accountId,
+                        checkID: existingRecovery.checkId, base: base,
+                        allowsChange: false, zone: zone
+                    )
+                }
             }
             Button("Editar dados informados") {
                 self.review = nil
@@ -192,20 +218,20 @@ struct MvpRecoveryView: View {
             if review.preview.candidates.isEmpty { Text("Nenhuma sugestão para o valor e o dia informados.") }
             ForEach(review.preview.candidates) { candidate in
                 let movement = Movement(id: candidate.id, amount: candidate.amountMinor, description: candidate.description,
-                                        instant: candidate.occurredAt, day: candidate.occurrenceDay)
+                                        instant: candidate.occurredAt?.date, day: candidate.occurrenceDay)
                 Button {
                     selected = movement
                 } label: {
                     MvpRecoveryMovementRow(movement: movement, zone: zone)
                 }
-                .disabled(candidate.alreadyLinked)
+                .disabled(candidate.alreadyLinked && review.preview.existingRecovery?.transactionId != candidate.id)
                 .accessibilityIdentifier("mvp.recovery.candidate")
                 if candidate.alreadyLinked { Text("Já vinculado a esta conferência") }
             }
             Button("Escolher no histórico") { showingHistory = true }
                 .accessibilityIdentifier("mvp.recovery.history")
         }
-        Section("Confirmação") {
+        Section("Escolha da decisão") {
             if let balance = review.preview.projectedBalanceMinor,
                let remaining = review.preview.projectedRemainingDifferenceMinor {
                 MvpCheckAmount("Saldo se registrar nova despesa", minor: balance)
@@ -218,18 +244,92 @@ struct MvpRecoveryView: View {
                 LabeledContent("Lançamento escolhido") {
                     MvpRecoveryMovementRow(movement: selected, zone: zone)
                 }
-                Button("Vincular lançamento") { confirmation = .link }
+                Button("Revisar vínculo") { Task { await reviewDecision(.link) } }
                     .disabled(!canConfirm)
-                    .accessibilityIdentifier("mvp.recovery.link")
+                    .accessibilityIdentifier("mvp.recovery.reviewLink")
             }
-            Button("Registrar como despesa distinta") { confirmation = .create }
-                .disabled(!canConfirm || review.preview.dateStatus != .eligible || review.preview.existingRecovery != nil)
-                .accessibilityIdentifier("mvp.recovery.create")
+            if review.preview.existingRecovery?.checkId == entry.id,
+               review.preview.existingRecovery?.action == "create" {
+                Button("Revisar referência existente") { Task { await reviewDecision(.create) } }
+                    .disabled(!canConfirm)
+            } else if review.preview.existingRecovery == nil {
+                Button("Revisar despesa distinta") { Task { await reviewDecision(.create) } }
+                    .disabled(!canConfirm || review.preview.projectedRemainingDifferenceMinor == nil)
+                    .accessibilityIdentifier("mvp.recovery.reviewCreate")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func finalReviewSections(_ review: FinalReview) -> some View {
+        let returnsOriginal = review.preview.existingRecovery?.checkId == entry.id
+        Section("Despesa informada") {
+            recoveryInputSummary(review.input)
+        }
+        if let movement = review.movement {
+            Section("Movimentação escolhida") {
+                MvpRecoveryMovementRow(movement: movement, zone: zone)
+                Text("O vínculo não cria outra movimentação e não altera o saldo.")
+            }
+        }
+        Section("Efeito nesta revisão") {
+            if returnsOriginal, let original = review.preview.existingRecovery {
+                LabeledContent("Despesa da referência", value: original.transactionId.uuidString)
+                Text("A referência identifica um registro existente. O saldo e a divergência permanecem iguais.")
+            }
+            if returnsOriginal || review.movement != nil {
+                MvpCheckAmount("Saldo atual", minor: review.preview.balanceMinor)
+                MvpCheckAmount("Divergência restante no corte", minor: review.preview.remainingDifferenceMinor, showSign: true)
+            } else {
+                MvpCheckAmount("Saldo após a despesa", minor: review.preview.projectedBalanceMinor)
+                MvpCheckAmount("Divergência após a despesa", minor: review.preview.projectedRemainingDifferenceMinor, showSign: true)
+            }
+        }
+        Section("Evidência declarada") {
+            Text(review.evidence)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Section("Confirmação explícita") {
+            Text("Revisão da conta: \(review.preview.revision)")
+                .font(.footnote)
+            Button("Editar dados e evidência") {
+                finalReview = nil
+                error = nil
+            }
+            Button(returnsOriginal ? "Confirmar referência" : review.action == .link ? "Confirmar vínculo" : "Confirmar despesa distinta") {
+                Task { await confirm(review.action) }
+            }
+            .disabled(!canConfirm || review.preview.previewToken == nil || model.busy)
+            .accessibilityIdentifier("mvp.recovery.confirm")
+        }
+    }
+
+    @ViewBuilder
+    private func recoveryInputSummary(_ input: MvpRecoveryInput) -> some View {
+        MvpCheckAmount("Valor informado", minor: input.amountMinor)
+        if let instant = input.occurredAt {
+            LabeledContent("Ocorrência informada") {
+                VStack(alignment: .leading) {
+                    Text(instant, format: .dateTime.day().month().year().hour().minute().second())
+                    Text(MvpRecoveryTime.offset(instant, in: zone))
+                        .font(.caption)
+                }
+                .environment(\.timeZone, zone)
+            }
+        } else {
+            LabeledContent("Ocorrência informada", value: "Dia \(input.day), sem hora informada")
+        }
+        if let description = input.description {
+            LabeledContent("Descrição informada", value: description)
+        }
+        if let source = input.externalSource, let reference = input.externalReference {
+            LabeledContent("Referência externa", value: "\(source) · \(reference)")
         }
     }
 
     private var canConfirm: Bool {
-        model.canWrite && !evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && evidence.count <= 1000
+        model.canWrite && !loading && !model.busy &&
+            !evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && evidence.count <= 1000
     }
 
     private func loadPreview() async {
@@ -260,8 +360,10 @@ struct MvpRecoveryView: View {
         loading = true
         defer { loading = false }
         do {
-            let preview = try await model.previewRecovery(input)
+            let preview = try await model.previewRecovery(MvpRecoveryPreviewRequest(input: input))
             review = Review(input: input, preview: preview)
+            finalReview = nil
+            selected = nil
         } catch is CancellationError {
             return
         } catch APIError.badRequest {
@@ -271,27 +373,72 @@ struct MvpRecoveryView: View {
         }
     }
 
-    private func confirm(_ action: MvpRecoveryConfirmation.Action) async {
+    private func reviewDecision(_ action: MvpRecoveryConfirmation.Action) async {
         guard let review, canConfirm else { return }
+        if action == .link && selected == nil {
+            error = "Escolha uma movimentação para vincular."
+            return
+        }
+        loading = true
         error = nil
-        let previousReceipt = model.recoveryReceipt?.id
+        defer { loading = false }
+        do {
+            let evidence = evidence.trimmingCharacters(in: .whitespacesAndNewlines)
+            let preview = try await model.previewRecovery(MvpRecoveryPreviewRequest(
+                input: review.input,
+                action: action,
+                transactionId: action == .link ? selected?.id : nil,
+                evidence: evidence
+            ))
+            guard let previewToken = preview.previewToken, !previewToken.isEmpty else {
+                error = "A decisão deixou de ser elegível nesta revisão. Atualize a consulta antes de continuar."
+                self.review = nil
+                selected = nil
+                return
+            }
+            let movement = preview.selectedMovement.map { candidate in
+                Movement(id: candidate.id, amount: candidate.amountMinor, description: candidate.description,
+                         instant: candidate.occurredAt?.date, day: candidate.occurrenceDay)
+            }
+            guard action != .link || movement?.id == selected?.id else {
+                error = "A movimentação mudou. Escolha novamente e revise os dados atualizados."
+                self.review = nil
+                selected = nil
+                return
+            }
+            finalReview = FinalReview(input: review.input, preview: preview, action: action,
+                                      movement: movement, evidence: evidence)
+        } catch is CancellationError {
+            return
+        } catch APIError.mvpConflict(code: "MOVEMENT_INELIGIBLE") {
+            error = "A movimentação não pode mais ser vinculada a esta conferência. Consulte o histórico atualizado."
+            self.review = nil
+            selected = nil
+        } catch APIError.mvpConflict(code: "EXTERNAL_REFERENCE_CONFLICT") {
+            error = "A referência identifica outra despesa ou conferência. Revise os dados informados."
+            self.review = nil
+            selected = nil
+        } catch {
+            self.error = "Não foi possível revisar esta decisão. Atualize os dados e tente novamente."
+        }
+    }
+
+    private func confirm(_ action: MvpRecoveryConfirmation.Action) async {
+        guard let review = finalReview, canConfirm, let previewToken = review.preview.previewToken else { return }
+        error = nil
         await model.confirmRecovery(MvpRecoveryConfirmation(
             input: review.input, expectedRevision: review.preview.revision, action: action,
-            transactionId: action == .link ? selected?.id : nil, evidence: evidence
+            transactionId: action == .link ? review.movement?.id : nil,
+            evidence: review.evidence, previewToken: previewToken
         ))
-        resetAfterRejection(previousReceipt: previousReceipt)
-    }
-
-    private func retry() async {
-        let previousReceipt = model.recoveryReceipt?.id
-        await model.retry()
-        resetAfterRejection(previousReceipt: previousReceipt)
-    }
-
-    private func resetAfterRejection(previousReceipt: UUID?) {
-        guard !model.hasPendingRecovery, model.recoveryReceipt?.id == previousReceipt else { return }
+        if let confirmed = model.recoveryReceipt, confirmed.checkId == entry.id {
+            receipt = confirmed
+            return
+        }
+        guard !model.hasPendingRecovery else { return }
         error = model.message
-        review = nil
+        self.review = nil
+        finalReview = nil
         selected = nil
     }
 
@@ -338,7 +485,7 @@ private struct MvpRecoveryHistory: View {
             List {
                 ForEach(entries) { entry in
                     let movement = MvpRecoveryView.Movement(id: entry.id, amount: entry.amountMinor,
-                                                            description: entry.description, instant: entry.occurredAt,
+                                                            description: entry.description, instant: entry.occurredAt?.date,
                                                             day: entry.occurrenceDay)
                     Button { select(movement) } label: {
                         MvpRecoveryMovementRow(movement: movement, zone: zone)
@@ -370,7 +517,12 @@ private struct MvpRecoveryHistory: View {
         defer { loading = false }
         do {
             let page = try await model.loadRecoveryHistory(accountID: accountID, cursor: cursor, revision: revision)
-            entries += page.entries.filter { $0.type == .expense && $0.auditAction != "invalidate" && $0.coverage == .covered && $0.occurredAt <= reference }
+            let referenceDay = MvpRecoveryTime.day(reference, in: zone)
+            entries += page.entries.filter { entry in
+                guard entry.type == .expense, entry.auditAction != "invalidate", entry.coverage == .covered else { return false }
+                if let occurredAt = entry.occurredAt { return occurredAt.date <= reference }
+                return entry.occurrenceDay.map { $0 <= referenceDay } ?? false
+            }
             cursor = page.nextCursor
             error = nil
         } catch is CancellationError {

@@ -5,11 +5,146 @@ import Testing
 
 @MainActor
 struct MvpRecoveryTests {
+    @Test(arguments: ["2", "1"])
+    func attributionReceiptMatchesTheFrozenRevisionAndPrecedesReread(receiptRevision: String) async throws {
+        let fixture = RecoveryFixture()
+        defer { fixture.cleanUp() }
+        fixture.installAttribution(receiptRevision: receiptRevision)
+        let model = try await fixture.model(token: "a")
+        await model.load()
+        let input = MvpAuditInput(accountId: RecoveryFixture.accountID, targetId: RecoveryFixture.checkID,
+                                  action: .withdrawAttribution, reason: "Fictitious review")
+        let preview = MvpAuditPreview(
+            accountId: input.accountId, targetId: input.targetId, revision: "1",
+            balanceMinor: "90000", projectedBalanceMinor: "90000", checks: [],
+            previewToken: String(repeating: "0", count: 64), previousBaseMinor: nil, previousCoverageStart: nil,
+            proposedBaseMinor: nil, proposedCoverageStart: nil, coverageChanges: nil
+        )
+        let confirmed = await model.confirmAudit(MvpAuditConfirmation(input: input, preview: preview))
+        #expect(confirmed == (receiptRevision == "2"))
+        if receiptRevision == "2" {
+            let receipt = try #require(model.auditReceipt)
+            guard case .loaded = model.state else {
+                Issue.record("The review lost its loaded context before showing the receipt.")
+                return
+            }
+            #expect(model.auditRefreshID == nil)
+            await model.finishAttributionReview(receipt)
+            #expect(model.auditRefreshID == receipt.id)
+            #expect(model.auditReceipt?.id == receipt.id)
+        } else {
+            #expect(model.auditReceipt == nil)
+            #expect(model.hasPendingAudit)
+            await model.consultPendingOutcome()
+            #expect(fixture.posts.withLock { $0.count } == 1)
+        }
+    }
+
+    @Test
+    func contextualReauthenticationRejectionPreservesUncertainty() async throws {
+        let fixture = RecoveryFixture()
+        defer { fixture.cleanUp() }
+        fixture.install(rejectAuditWithCode: "CONTEXTUAL_REAUTHENTICATION_REQUIRED")
+        let model = try await fixture.model(token: "a")
+        await model.load()
+        let input = MvpAuditInput(accountId: RecoveryFixture.accountID, targetId: RecoveryFixture.accountID,
+                                  action: .suspendBase, reason: "Fictitious base review")
+        let preview = MvpAuditPreview(
+            accountId: input.accountId, targetId: input.targetId, revision: "1",
+            balanceMinor: "90000", projectedBalanceMinor: nil, checks: [],
+            previewToken: String(repeating: "0", count: 64), previousBaseMinor: "90000",
+            previousCoverageStart: MvpTimestamp(date: .now), proposedBaseMinor: "90000",
+            proposedCoverageStart: MvpTimestamp(date: .now),
+            coverageChanges: []
+        )
+
+        #expect(await model.confirmAudit(
+            MvpAuditConfirmation(input: input, preview: preview), credential: .password("synthetic password")
+        ) == false)
+        #expect(model.hasPendingAudit)
+        #expect(!model.canWrite)
+        #expect(model.auditReceipt == nil)
+        #expect(fixture.posts.withLock { $0.count } == 1)
+
+        await model.consultPendingOutcome()
+        #expect(model.hasPendingAudit)
+        #expect(fixture.posts.withLock { $0.compactMap { $0.url?.path } == [
+            "/mvp/audited-changes", "/mvp/audited-changes/receipt"
+        ] })
+    }
+
+    @Test
+    func contextualReceiptLookupKeepsUncertaintyAndNeverResubmitsTheEffect() async throws {
+        let fixture = RecoveryFixture()
+        defer { fixture.cleanUp() }
+        fixture.installContextualRecovery()
+        let model = try await fixture.model(token: "a")
+        await model.load()
+        let input = MvpAuditInput(accountId: RecoveryFixture.accountID, targetId: RecoveryFixture.accountID,
+                                  action: .suspendBase, reason: "Fictitious base review")
+        let preview = MvpAuditPreview(
+            accountId: input.accountId, targetId: input.targetId, revision: "1",
+            balanceMinor: "90000", projectedBalanceMinor: nil, checks: [],
+            previewToken: String(repeating: "0", count: 64), previousBaseMinor: "90000",
+            previousCoverageStart: MvpTimestamp(date: .now), proposedBaseMinor: "90000",
+            proposedCoverageStart: MvpTimestamp(date: .now),
+            coverageChanges: []
+        )
+        #expect(await model.confirmAudit(
+            MvpAuditConfirmation(input: input, preview: preview), credential: .password("synthetic password")
+        ) == false)
+        #expect(model.hasPendingContextualAudit)
+        await model.consultPendingOutcome()
+        #expect(model.hasPendingContextualAudit)
+        await model.consultPendingOutcome()
+        #expect(!model.hasPendingAudit)
+        #expect(model.auditReceipt?.revision == "2")
+        let requests = fixture.posts.withLock { $0 }
+        #expect(requests.compactMap { $0.url?.path } == [
+            "/mvp/audit-authorizations", "/mvp/audited-changes", "/mvp/audited-changes/receipt", "/mvp/audited-changes/receipt"
+        ])
+        #expect(Set(requests.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
+        #expect(requests[1].value(forHTTPHeaderField: "Contextual-Proof") != nil)
+        #expect(requests[2...].allSatisfy { $0.value(forHTTPHeaderField: "Contextual-Proof") == nil })
+    }
+
+    @Test func auditReceiptsMatchTheFrozenOperationAndRevision() {
+        let correction = MvpAuditInput(
+            accountId: RecoveryFixture.accountID, targetId: RecoveryFixture.transactionID,
+            action: .correct, reason: "Receipt correction"
+        )
+        let movementReceipt = MvpAuditReceipt(
+            id: UUID(), accountId: RecoveryFixture.accountID, authorId: RecoveryFixture.principalA,
+            action: .correct, reason: correction.reason, createdAt: MvpTimestamp(date: .now), revision: "8",
+            transactionId: RecoveryFixture.transactionID, replacesCheckId: nil, recoveryId: nil
+        )
+        #expect(movementReceipt.matches(correction, expectedRevision: "7"))
+        #expect(!movementReceipt.matches(correction, expectedRevision: "6"))
+        let invalidation = MvpAuditInput(
+            accountId: RecoveryFixture.accountID, targetId: RecoveryFixture.transactionID,
+            action: .invalidate, reason: correction.reason
+        )
+        #expect(!movementReceipt.matches(invalidation, expectedRevision: "7"))
+
+        let replacement = MvpAuditInput(
+            accountId: RecoveryFixture.accountID, targetId: RecoveryFixture.checkID,
+            action: .replaceCheck, reason: "Receipt replacement"
+        )
+        let replacementReceipt = MvpAuditReceipt(
+            id: UUID(), accountId: RecoveryFixture.accountID, authorId: RecoveryFixture.principalA,
+            action: .replaceCheck, reason: replacement.reason, createdAt: MvpTimestamp(date: .now), revision: "8",
+            transactionId: nil, replacesCheckId: RecoveryFixture.checkID, recoveryId: nil
+        )
+        #expect(replacementReceipt.matches(replacement, expectedRevision: "7"))
+        #expect(!replacementReceipt.matches(replacement, expectedRevision: "6"))
+    }
+
     @Test(arguments: [URLError.Code.timedOut, .notConnectedToInternet])
     func relaunchRecoversFrozenTransactionWithoutReplayingAsAnotherUser(failure: URLError.Code) async throws {
         let fixture = RecoveryFixture()
         defer { fixture.cleanUp() }
-        fixture.install(firstFailure: failure)
+        let historicalReceipt = failure == .notConnectedToInternet
+        fixture.install(firstFailure: failure, historicalReceipt: historicalReceipt)
         let a = try await fixture.model(token: "a")
         await a.load()
         let form = try #require(openForm(a))
@@ -31,6 +166,7 @@ struct MvpRecoveryTests {
         #expect(reopened.entries.map(\.id) == [RecoveryFixture.transactionID])
         let posts = fixture.posts.withLock { $0 }
         try #require(posts.count == 2)
+        #expect(posts.map { $0.url?.path } == ["/mvp/transactions", "/mvp/transactions/receipt"])
         #expect(posts[0].httpBody == posts[1].httpBody)
         #expect(posts[0].value(forHTTPHeaderField: "Idempotency-Key") == posts[1].value(forHTTPHeaderField: "Idempotency-Key"))
         #expect(posts.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer a" })
@@ -38,12 +174,39 @@ struct MvpRecoveryTests {
         let body = try #require(posts[0].httpBody)
         let fields = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(fields["expectedRevision"] as? String == "1")
-        #expect(fields["amountMinor"] as? Int == 5500)
+        #expect(fields["amountMinor"] as? String == "5500")
         #expect((fields["accountId"] as? String).flatMap(UUID.init(uuidString:)) == RecoveryFixture.accountID)
+
+        let beforeAcknowledgement = try await fixture.model(token: "a")
+        await beforeAcknowledgement.load(recover: true)
+        #expect(beforeAcknowledgement.confirmedID == RecoveryFixture.transactionID)
+        #expect(beforeAcknowledgement.hasUnacknowledgedReceipt)
+        await beforeAcknowledgement.acknowledgeReceipt()
+        let afterAcknowledgement = try await fixture.model(token: "a")
+        await afterAcknowledgement.load(recover: true)
+        #expect(!afterAcknowledgement.hasUnacknowledgedReceipt)
+        let commands = fixture.intentCommands.withLock { $0 }
+        if historicalReceipt {
+            try #require(commands.count == 4)
+            #expect(commands.map { $0.url?.path } == [
+                "/mvp/transactions/reserve", "/mvp/intents/acknowledge",
+                "/mvp/transactions/reserve", "/mvp/intents/acknowledge"
+            ])
+            #expect(commands[2].httpBody == posts[0].httpBody)
+            #expect(commands[2].value(forHTTPHeaderField: "Idempotency-Key") ==
+                    posts[0].value(forHTTPHeaderField: "Idempotency-Key"))
+        }
+        let acknowledgement = try #require(fixture.intentCommands.withLock { $0.last })
+        #expect(acknowledgement.url?.path == "/mvp/intents/acknowledge")
+        #expect(acknowledgement.value(forHTTPHeaderField: "Idempotency-Key") ==
+                posts[0].value(forHTTPHeaderField: "Idempotency-Key"))
+        #expect(fixture.posts.withLock { $0.map { $0.url?.path } } == [
+            "/mvp/transactions", "/mvp/transactions/receipt", "/mvp/transactions/receipt"
+        ])
     }
 
     @Test(arguments: [false, true])
-    func replaysTheOriginalCheckOnlyForItsPrincipal(expireSession: Bool) async throws {
+    func consultsTheOriginalCheckOnlyForItsPrincipal(expireSession: Bool) async throws {
         let fixture = RecoveryFixture()
         defer { fixture.cleanUp() }
         fixture.install(
@@ -71,6 +234,7 @@ struct MvpRecoveryTests {
         #expect(reopened.entries.isEmpty)
         let posts = fixture.posts.withLock { $0 }
         try #require(posts.count == 2)
+        #expect(posts.map { $0.url?.path } == ["/mvp/checks", "/mvp/checks/receipt"])
         #expect(posts[0].httpBody == posts[1].httpBody)
         #expect(posts[0].value(forHTTPHeaderField: "Idempotency-Key") == posts[1].value(forHTTPHeaderField: "Idempotency-Key"))
         #expect(posts.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer a" })
@@ -86,22 +250,59 @@ struct MvpRecoveryTests {
         let fixture = RecoveryFixture()
         defer { fixture.cleanUp() }
         fixture.install(checkingBalance: true, rejectFirstCheck: true)
+
         let model = try await fixture.model(token: "a")
         await model.load()
+
         let reference = Date(timeIntervalSince1970: 1_795_428_000)
+
         await model.reviewCheck(amount: "800,00", reference: reference)
+        #expect(model.checkPreview?.revision == "1")
         await model.confirmCheck()
+
+        #expect(model.checkReceipt == nil)
+        #expect(model.hasPendingCheck)
+        #expect(!model.canWrite)
+        #expect(fixture.posts.withLock { $0.count } == 1)
+
+        await model.closePendingIntentWithoutEffect()
+
         #expect(model.checkPreview == nil)
         #expect(model.checkReceipt == nil)
         #expect(!model.hasPendingCheck)
         #expect(model.canWrite)
-        #expect(model.message?.contains("Revise novamente") == true)
+        #expect(fixture.posts.withLock { $0.count } == 1)
+
         await model.reviewCheck(amount: "800,00", reference: reference)
+        #expect(model.checkPreview?.revision == "2")
         await model.confirmCheck()
+
         let posts = fixture.posts.withLock { $0 }
         try #require(posts.count == 2)
-        #expect(posts[0].value(forHTTPHeaderField: "Idempotency-Key") != posts[1].value(forHTTPHeaderField: "Idempotency-Key"))
+
+        let originalKey = try #require(posts[0].value(forHTTPHeaderField: "Idempotency-Key"))
+        let replacementKey = try #require(posts[1].value(forHTTPHeaderField: "Idempotency-Key"))
+        #expect(originalKey != replacementKey)
+        let commands = fixture.intentCommands.withLock { $0 }
+        try #require(commands.count == 5)
+        #expect(commands.map { $0.url?.path } == [
+            "/mvp/checks/reserve", "/mvp/checks/reserve", "/mvp/intents/close",
+            "/mvp/intents/acknowledge", "/mvp/checks/reserve"
+        ])
+        #expect(commands.map { $0.value(forHTTPHeaderField: "Idempotency-Key") } ==
+                [originalKey, originalKey, originalKey, originalKey, replacementKey])
+        #expect(commands[0].httpBody == posts[0].httpBody)
+        #expect(commands[1].httpBody == posts[0].httpBody)
+        #expect(commands[4].httpBody == posts[1].httpBody)
+        let replacementBody = try #require(posts[1].httpBody)
+        let replacementTerms = try #require(JSONSerialization.jsonObject(with: replacementBody) as? [String: Any])
+        #expect(replacementTerms["expectedRevision"] as? String == "2")
         #expect(model.checkReceipt?.originalDifferenceMinor == "10000")
+        guard case let .loaded(summary) = model.state else {
+            Issue.record("Expected the account after the replacement check.")
+            return
+        }
+        #expect(summary.revision == "3")
     }
 
     @Test
@@ -115,6 +316,7 @@ struct MvpRecoveryTests {
         try Data([1]).write(to: fixture.root)
         await form.submit()
         #expect(fixture.posts.withLock { $0.isEmpty })
+        #expect(fixture.intentCommands.withLock { $0.isEmpty })
         #expect(model.confirmedID == nil)
         #expect(!model.hasPendingTransaction)
         guard case .failure(.requestRejected) = form.state else {
@@ -137,7 +339,7 @@ struct MvpRecoveryTests {
         #expect(!(await session.hasActiveSession(generation: generation)))
         #expect(original.hasPendingTransaction)
         #expect(original.confirmedID == nil)
-        await original.retry()
+        await original.consultPendingOutcome()
         #expect(fixture.posts.withLock { $0.count } == 1)
 
         let reopened = try await fixture.model(token: "a")
@@ -178,7 +380,7 @@ struct MvpRecoveryTests {
     }
 
     @Test(arguments: [false, true])
-    func expenseRecoveryResumesOnlyForTheSamePrincipal(expireSession: Bool) async throws {
+    func unknownExpenseRecoveryIsPreservedForTheSamePrincipal(expireSession: Bool) async throws {
         let fixture = RecoveryFixture()
         defer { fixture.cleanUp() }
         fixture.install(firstFailure: expireSession ? nil : .timedOut, expireFirstSession: expireSession, recoveringExpense: true)
@@ -198,12 +400,12 @@ struct MvpRecoveryTests {
 
         let restarted = try await fixture.model(token: "a")
         await restarted.load(recover: true)
-        #expect(!restarted.hasPendingRecovery)
-        #expect(restarted.recoveryReceipt?.checkId == RecoveryFixture.checkID)
+        #expect(restarted.hasPendingRecovery)
+        #expect(restarted.recoveryReceipt == nil)
+        #expect(restarted.message == String(localized: "A confirmação está pendente. O envio original continua protegido no dispositivo."))
         let posts = fixture.posts.withLock { $0 }
         try #require(posts.count == 2)
-        #expect(posts[0].httpBody == posts[1].httpBody)
-        #expect(posts[0].value(forHTTPHeaderField: "Idempotency-Key") == posts[1].value(forHTTPHeaderField: "Idempotency-Key"))
+        #expect(posts.map { $0.url?.path } == ["/mvp/recoveries", "/mvp/recoveries/receipt"])
         #expect(posts.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer a" })
         let bytes = try #require(posts[0].httpBody)
         let fields = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
@@ -214,7 +416,7 @@ struct MvpRecoveryTests {
     }
 
     @Test
-    func storageFailurePreventsTransmissionAndRestartRecoversUnsentIntent() async throws {
+    func storageFailurePreventsTransmissionAndRestartConsultsIntent() async throws {
         let fixture = RecoveryFixture()
         defer { fixture.cleanUp() }
         fixture.install(recoveringExpense: true)
@@ -241,11 +443,40 @@ struct MvpRecoveryTests {
 
         let restarted = try await fixture.model(token: "a")
         await restarted.load(recover: true)
-        #expect(restarted.recoveryReceipt?.checkId == RecoveryFixture.checkID)
-        let posts = fixture.posts.withLock { $0 }
-        try #require(posts.count == 1)
-        #expect(posts[0].httpBody == intent.body)
-        #expect(posts[0].value(forHTTPHeaderField: "Idempotency-Key") == intent.key.uuidString)
+        #expect(restarted.hasPendingRecovery)
+        #expect(restarted.recoveryReceipt == nil)
+        #expect(restarted.message == String(localized: "A confirmação está pendente. O envio original continua protegido no dispositivo."))
+        #expect(fixture.posts.withLock { $0.map { $0.url?.path } == ["/mvp/recoveries/receipt"] })
+    }
+
+    @Test
+    func missingFileWithKeychainAnchorBlocksNewWritesOnlyForItsPrincipal() async throws {
+        let fixture = RecoveryFixture()
+        defer { fixture.cleanUp() }
+        fixture.install(firstFailure: .timedOut)
+        let original = try await fixture.model(token: "a")
+        await original.load()
+        let form = try #require(openForm(original))
+        await form.submit()
+
+        let file = try #require(FileManager.default.contentsOfDirectory(
+            at: fixture.root, includingPropertiesForKeys: nil
+        ).first)
+        let savedBytes = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+
+        let reopened = try await fixture.model(token: "a")
+        await reopened.load(recover: true)
+        #expect(!reopened.canWrite)
+        #expect(reopened.message == String(localized: "O envio protegido está indisponível. Novos envios estão bloqueados."))
+        let otherHolder = try await fixture.model(token: "b")
+        await otherHolder.load(recover: true)
+        #expect(otherHolder.canWrite)
+        #expect(fixture.posts.withLock { $0.map { $0.url?.path } == ["/mvp/transactions"] })
+
+        try savedBytes.write(to: file, options: [.atomic, .completeFileProtection])
+        await reopened.load(recover: true)
+        #expect(reopened.confirmedID == RecoveryFixture.transactionID)
     }
 
     @Test
@@ -267,7 +498,8 @@ struct MvpRecoveryTests {
             input: MvpRecoveryInput(accountId: RecoveryFixture.accountID, checkId: RecoveryFixture.checkID,
                                     amountMinor: "2500", day: "2026-11-15", occurredAt: nil,
                                     description: "Padaria", externalSource: nil, externalReference: nil),
-            expectedRevision: "1", action: .create, transactionId: nil, evidence: "Comprovante"
+            expectedRevision: "1", action: .create, transactionId: nil, evidence: "Comprovante",
+            previewToken: String(repeating: "0", count: 64)
         )
     }
 
@@ -288,20 +520,128 @@ private nonisolated final class RecoveryFixture: Sendable {
     let baseURL = URL(string: "https://\(UUID().uuidString.lowercased()).unit.test")!
     let root = URL.temporaryDirectory.appending(path: "mvp-\(UUID().uuidString)")
     let posts = Mutex<[URLRequest]>([])
+    let intentCommands = Mutex<[URLRequest]>([])
     let completed = Mutex(false)
+
+    func installAttribution(receiptRevision: String) {
+        URLProtocolStub.install(for: baseURL) { request in
+            let url = try #require(request.url)
+            if url.path == "/mvp/intents/pending" {
+                return try self.response(url, status: 200, json: #"{"intents":[]}"#)
+            }
+            if url.path == "/mvp/intents/acknowledge" {
+                return try self.response(url, status: 200, json: #"{"acknowledged":true}"#)
+            }
+            if url.path == "/mvp/audited-changes/reserve" {
+                return try self.response(url, status: 200, json: #"{"intent":{"status":"reserved"}}"#)
+            }
+            if url.path == "/mvp/audited-changes" {
+                self.posts.withLock { $0.append(request) }
+                self.completed.withLock { $0 = true }
+                return try self.response(url, status: 201, json: """
+                    {"id":"\(Self.transactionID)","accountId":"\(Self.accountID)","authorId":"\(Self.principalA)",
+                    "recoveryId":"\(Self.checkID)","action":"withdraw_attribution","reason":"Fictitious review",
+                    "createdAt":"2026-11-23T12:00:00.000000Z","revision":"\(receiptRevision)"}
+                    """)
+            }
+            if url.path == "/mvp/audited-changes/receipt" {
+                return try self.response(url, status: 200, json: #"{"receipt":null}"#)
+            }
+            if self.completed.withLock({ $0 }) {
+                return try self.response(url, status: 503, json: "{}")
+            }
+            let summary = Self.summary(isA: true, confirmed: false, checkingBalance: false)
+            return try self.response(url, status: 200, json: url.path.hasSuffix("/history")
+                ? "{\"summary\":\(summary),\"entries\":[],\"nextCursor\":null}" : summary)
+        }
+    }
+
+    func installContextualRecovery() {
+        URLProtocolStub.install(for: baseURL) { request in
+            let url = try #require(request.url)
+            switch url.path {
+            case "/mvp/intents/pending":
+                return try self.response(url, status: 200, json: #"{"intents":[]}"#)
+            case "/mvp/intents/acknowledge":
+                return try self.response(url, status: 200, json: #"{"acknowledged":true}"#)
+            case let path where path.hasSuffix("/reserve"):
+                return try self.response(url, status: 200, json: #"{"intent":{"status":"reserved"}}"#)
+            case "/mvp/audit-authorizations":
+                self.posts.withLock { $0.append(request) }
+                return try self.response(url, status: 200, json: "{\"proofId\":\"\(Self.checkID)\"}")
+            case "/mvp/audited-changes":
+                self.posts.withLock { $0.append(request) }
+                return .failure(URLError(.networkConnectionLost))
+            case "/mvp/audited-changes/receipt":
+                let count = self.posts.withLock { $0.append(request); return $0.count }
+                if count == 3 { return try self.response(url, status: 200, json: #"{"receipt":null}"#) }
+                return try self.response(url, status: 200, json: """
+                    {"receipt":{"id":"\(Self.transactionID)","accountId":"\(Self.accountID)","authorId":"\(Self.principalA)",
+                    "action":"suspend_base","reason":"Fictitious base review","createdAt":"2026-11-23T12:00:00.000000Z","revision":"2"}}
+                    """)
+            default:
+                let summary = Self.summary(isA: true, confirmed: false, checkingBalance: false)
+                return try self.response(url, status: 200, json: url.path.hasSuffix("/history")
+                    ? "{\"summary\":\(summary),\"entries\":[],\"nextCursor\":null}" : summary)
+            }
+        }
+    }
 
     func install(
         firstFailure: URLError.Code? = nil, expireFirstSession: Bool = false,
-        checkingBalance: Bool = false, rejectFirstCheck: Bool = false, recoveringExpense: Bool = false
+        checkingBalance: Bool = false, rejectFirstCheck: Bool = false, recoveringExpense: Bool = false,
+        rejectAuditWithCode: String? = nil, historicalReceipt: Bool = false
     ) {
-        let writePath = recoveringExpense ? "/mvp/recoveries" : (checkingBalance ? "/mvp/checks" : "/mvp/transactions")
+        let writePath = rejectAuditWithCode != nil ? "/mvp/audited-changes"
+            : (recoveringExpense ? "/mvp/recoveries" : (checkingBalance ? "/mvp/checks" : "/mvp/transactions"))
         URLProtocolStub.install(for: baseURL) { request in
             let url = try #require(request.url)
+            if url.path == "/mvp/intents/pending" {
+                return try self.response(url, status: 200, json: #"{"intents":[]}"#)
+            }
+            if url.path == "/mvp/intents/close" {
+                self.intentCommands.withLock { $0.append(request) }
+                return try self.response(
+                    url,
+                    status: 200,
+                    json: #"{"status":"closed_no_effect"}"#
+                )
+            }
+            if url.path == "/mvp/intents/acknowledge" {
+                let attempts = self.intentCommands.withLock { commands in
+                    commands.append(request)
+                    return commands.filter { $0.url?.path == "/mvp/intents/acknowledge" }.count
+                }
+                if historicalReceipt && attempts == 1 {
+                    return try self.response(url, status: 404, json: #"{"message":"Intent not found"}"#)
+                }
+                return try self.response(url, status: 200, json: #"{"acknowledged":true}"#)
+            }
+            if url.path == writePath + "/reserve" {
+                self.intentCommands.withLock { $0.append(request) }
+                let status = historicalReceipt && self.completed.withLock { $0 } ? "committed" : "reserved"
+                return try self.response(url, status: 200, json: "{\"intent\":{\"status\":\"\(status)\"}}")
+            }
+            if rejectAuditWithCode != nil && url.path == "/mvp/audit-authorizations" {
+                return try self.response(url, status: 200, json: "{\"proofId\":\"\(Self.checkID)\"}")
+            }
+            if url.path == writePath + "/receipt" {
+                self.posts.withLock { $0.append(request) }
+                if recoveringExpense || rejectAuditWithCode != nil {
+                    return try self.response(url, status: 200, json: #"{"receipt":null}"#)
+                }
+                self.completed.withLock { $0 = true }
+                let receipt = checkingBalance ? Self.checkReceipt : Self.receipt
+                return try self.response(url, status: 200, json: "{\"receipt\":\(receipt)}")
+            }
             if url.path == writePath {
                 let count = self.posts.withLock { $0.append(request); return $0.count }
                 if count == 1 {
                     if let firstFailure { return .failure(URLError(firstFailure)) }
                     if expireFirstSession { return try self.response(url, status: 401, json: "{}") }
+                    if let rejectAuditWithCode {
+                        return try self.response(url, status: 409, json: "{\"code\":\"\(rejectAuditWithCode)\"}")
+                    }
                     if rejectFirstCheck {
                         return try self.response(url, status: 409, json: #"{"code":"STALE_REVISION"}"#)
                     }
@@ -309,7 +649,7 @@ private nonisolated final class RecoveryFixture: Sendable {
                 self.completed.withLock { $0 = true }
                 let receipt = recoveringExpense ? """
                     {"id":"\(Self.transactionID)","accountId":"\(Self.accountID)","checkId":"\(Self.checkID)",
-                    "transactionId":"\(Self.transactionID)"}
+                    "authorId":"\(Self.principalA)","action":"create","revision":"2","transactionId":"\(Self.transactionID)"}
                     """ : (checkingBalance ? Self.checkReceipt : Self.receipt)
                 return try self.response(url, status: 201, json: receipt)
             }
@@ -324,7 +664,9 @@ private nonisolated final class RecoveryFixture: Sendable {
 
             let isA = request.value(forHTTPHeaderField: "Authorization") == "Bearer a"
             let confirmed = self.completed.withLock { $0 }
-            let summary = Self.summary(isA: isA, confirmed: confirmed, checkingBalance: checkingBalance)
+            let hasNewerRevision = rejectFirstCheck && self.posts.withLock { !$0.isEmpty }
+            let summary = Self.summary(isA: isA, confirmed: confirmed || hasNewerRevision,
+                                       checkingBalance: checkingBalance, revision: hasNewerRevision && confirmed ? "3" : nil)
             if url.path.hasSuffix("/history") {
                 let entries = confirmed && !checkingBalance ? "[\(Self.historyEntry)]" : "[]"
                 return try self.response(url, status: 200, json: """
@@ -367,14 +709,14 @@ private nonisolated final class RecoveryFixture: Sendable {
                   Data(json.utf8))
     }
 
-    private static func summary(isA: Bool, confirmed: Bool, checkingBalance: Bool) -> String {
+    private static func summary(isA: Bool, confirmed: Bool, checkingBalance: Bool, revision: String? = nil) -> String {
         let asOf = "2026-11-23T12:00:00.000000Z"
         if isA {
             return """
             {"principalId":"\(principalA)","account":{"id":"\(accountID)","name":"Fictícia"},
             "legacyAccounts":[],"status":"available","base":{"baseMinor":"90000",
             "coverageStart":"2026-11-01T12:00:00.000000Z","referenceZone":"UTC"},
-            "balanceMinor":"\(confirmed && !checkingBalance ? "84500" : "90000")","revision":"\(confirmed ? "2" : "1")","asOf":"\(asOf)"}
+            "balanceMinor":"\(confirmed && !checkingBalance ? "84500" : "90000")","revision":"\(revision ?? (confirmed ? "2" : "1"))","asOf":"\(asOf)"}
             """
         }
         return """
@@ -393,7 +735,8 @@ private nonisolated final class RecoveryFixture: Sendable {
         """
     private static let historyEntry = """
         {"id":"\(transactionID)","type":"expense","amountMinor":"5500","coverage":"covered",
-        "occurredAt":"2026-11-22T12:00:00.000000Z"}
+        "occurredAt":"2026-11-22T12:00:00.000000Z","occurrenceDay":null,"occurrenceZone":null,
+        "createdAt":"2026-11-23T12:00:00.000000Z"}
         """
 }
 

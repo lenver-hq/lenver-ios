@@ -15,7 +15,16 @@ struct APIClientTests {
     @Test
     func successfulRequestEncodesAndDecodesVerifiedContract() async throws {
         let capturedRequests = Mutex<[URLRequest]>([])
-        URLProtocolStub.install(for: baseURL) { request in
+        URLProtocolStub.install(
+            for: baseURL,
+            reservationHandler: { request in
+                capturedRequests.withLock { $0.append(request) }
+                return .response(
+                    try httpResponse(for: request, statusCode: 200),
+                    Data(#"{"intent":{"status":"reserved"}}"#.utf8)
+                )
+            }
+        ) { request in
             capturedRequests.withLock { $0.append(request) }
             return .response(
                 try httpResponse(for: request, statusCode: 201),
@@ -32,7 +41,13 @@ struct APIClientTests {
             idempotencyKey: idempotencyKey
         )
 
-        let capturedRequest = try #require(capturedRequests.withLock { $0.first })
+        let requests = capturedRequests.withLock { $0 }
+        #expect(requests.count == 2)
+        let reservationRequest = requests[0]
+        let capturedRequest = requests[1]
+        #expect(reservationRequest.url == URL(string: "https://unit.test/api/transactions/reserve"))
+        #expect(reservationRequest.value(forHTTPHeaderField: "Idempotency-Key") == idempotencyKey.uuidString)
+        #expect(reservationRequest.httpBody == capturedRequest.httpBody)
         let body = try #require(capturedRequest.httpBody)
         let json = try #require(
             JSONSerialization.jsonObject(with: body) as? [String: Any]
@@ -57,10 +72,10 @@ struct APIClientTests {
         #expect(json["accountId"] as? String == accountId.uuidString)
         #expect(json["categoryId"] as? String == categoryId.uuidString)
         #expect(json["type"] as? String == "income")
-        #expect(json["amountMinor"] as? Int == 15_000)
+        #expect(json["amountMinor"] as? String == "15000")
         #expect(json["currency"] as? String == "BRL")
         #expect(json["description"] as? String == "Salary")
-        #expect(json["occurredAt"] as? String == "2026-07-30T18:00:00.000Z")
+        #expect(json["occurredAt"] as? String == "2026-07-30T18:00:00.000000Z")
         #expect(json["clientMutationId"] as? String == clientMutationId.uuidString)
 
         #expect(response.id == transactionId)
@@ -70,8 +85,8 @@ struct APIClientTests {
         #expect(response.amountMinor == 15_000)
         #expect(response.currency == "BRL")
         #expect(response.description == "Salary")
-        #expect(response.occurredAt == date("2026-07-30T18:00:00.000Z"))
-        #expect(response.createdAt == date("2026-07-30T18:00:01.421Z"))
+        #expect(response.occurredAt.date == date("2026-07-30T18:00:00.000Z"))
+        #expect(response.createdAt.date == date("2026-07-30T18:00:01.421Z"))
     }
 
     @Test
@@ -158,8 +173,8 @@ struct APIClientTests {
             idempotencyKey: idempotencyKey
         )
 
-        #expect(response.occurredAt == date("2026-07-30T18:00:00Z"))
-        #expect(response.createdAt == date("2026-07-30T18:00:01Z"))
+        #expect(response.occurredAt.date == date("2026-07-30T18:00:00Z"))
+        #expect(response.createdAt.date == date("2026-07-30T18:00:01Z"))
     }
 
     @Test
@@ -263,6 +278,67 @@ struct APIClientTests {
                 idempotencyKey: idempotencyKey
             )
         }
+    }
+
+    @Test
+    func failedReservationPreventsLegacyWrite() async throws {
+        let writeAttempted = Mutex(false)
+        URLProtocolStub.install(
+            for: baseURL,
+            reservationHandler: { request in
+                .response(
+                    try httpResponse(for: request, statusCode: 503),
+                    Data(
+                        #"{"statusCode":503,"message":"Service unavailable","error":"Service Unavailable"}"#.utf8
+                    )
+                )
+            }
+        ) { _ in
+            writeAttempted.withLock { $0 = true }
+            return .pending
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+
+        await expectAPIError(
+            .server(statusCode: 503, message: "Service unavailable")
+        ) {
+            try await makeService().createTransaction(
+                makeRequest(),
+                idempotencyKey: idempotencyKey
+            )
+        }
+
+        #expect(writeAttempted.withLock { $0 } == false)
+    }
+
+    @Test
+    func closedReservationPreventsLegacyWrite() async throws {
+        let writeAttempted = Mutex(false)
+        URLProtocolStub.install(
+            for: baseURL,
+            reservationHandler: { request in
+                .response(
+                    try httpResponse(for: request, statusCode: 200),
+                    Data(#"{"intent":{"status":"closed_no_effect"}}"#.utf8)
+                )
+            }
+        ) { request in
+            writeAttempted.withLock { $0 = true }
+            return .response(
+                try httpResponse(for: request, statusCode: 201),
+                successResponseData()
+            )
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+
+        await expectAPIError(.mvpConflict(code: "INTENT_CLOSED_NO_EFFECT")) {
+            try await makeService().createTransaction(
+                makeRequest(),
+                idempotencyKey: idempotencyKey
+            )
+        }
+
+        #expect(writeAttempted.withLock { $0 } == false)
     }
 
     @Test

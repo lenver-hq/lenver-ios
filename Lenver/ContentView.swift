@@ -53,7 +53,11 @@ struct ContentView: View {
             if let mvpAccountService {
                 MvpAccountView(
                     service: mvpAccountService, session: authenticationSession,
-                    store: mvpIntentStore, onSignOut: signOut,
+                    store: mvpIntentStore,
+                    auditIdentity: {
+                        (authenticationViewModel.identityStatus?.authMethod, authenticationViewModel.appleAuthorizationAvailable)
+                    },
+                    onSignOut: signOut,
                     onOpenIdentity: identityService == nil ? nil : { showsIdentity = true }
                 )
             } else if let transactionService {
