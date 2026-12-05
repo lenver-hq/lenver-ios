@@ -13,7 +13,16 @@ struct MvpCheckView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let preview = model.checkPreview {
+                if let receipt = model.checkReceipt {
+                    Section("Conferência confirmada") {
+                        MvpCheckValues(
+                            reference: receipt.referenceAt.date, zone: zone, observed: receipt.observedMinor,
+                            calculated: receipt.originalCalculatedMinor, difference: receipt.originalDifferenceMinor
+                        )
+                        Button("Done") { dismiss() }
+                            .accessibilityIdentifier("mvp.check.done")
+                    }
+                } else if let preview = model.checkPreview {
                     Section("Revise a conferência") {
                         MvpCheckValues(
                             reference: reference, zone: zone, observed: preview.observedMinor,
@@ -22,7 +31,7 @@ struct MvpCheckView: View {
                         Button("Confirmar conferência") {
                             Task {
                                 await model.confirmCheck()
-                                if model.hasPendingCheck || model.checkReceipt != nil { dismiss() }
+                                if model.hasPendingCheck { dismiss() }
                             }
                         }
                         .disabled(!model.canWrite)
@@ -38,14 +47,12 @@ struct MvpCheckView: View {
                         DatePicker(
                             "Data e hora do saldo observado",
                             selection: $reference,
-                            in: base.coverageStart...max(base.coverageStart, .now)
+                            in: base.coverageStart.date...max(base.coverageStart.date, .now)
                         )
                         .environment(\.timeZone, zone)
                         Text("Horário de referência da conta: \(base.referenceZone)")
                         Button("Revisar conferência") {
                             amountFocused = false
-                            let minute = Date(timeIntervalSince1970: floor(reference.timeIntervalSince1970 / 60) * 60)
-                            reference = max(minute, base.coverageStart)
                             Task { await model.reviewCheck(amount: amount, reference: reference) }
                         }
                         .disabled(!model.canWrite)
@@ -61,12 +68,14 @@ struct MvpCheckView: View {
             .navigationTitle("Conferir saldo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Fechar") { dismiss() }
-                        .disabled(model.busy)
+                if model.checkReceipt == nil {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Fechar") { dismiss() }
+                            .disabled(model.busy)
+                    }
                 }
             }
-            .interactiveDismissDisabled(model.busy)
+            .interactiveDismissDisabled(model.busy || model.checkReceipt != nil)
         }
     }
 }
@@ -81,7 +90,7 @@ struct MvpCheckValues: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             let dateLabel = reference.formatted(Date.FormatStyle(
-                date: .abbreviated, time: .shortened, locale: LenverLocale.selected, timeZone: zone
+                date: .abbreviated, time: .standard, locale: LenverLocale.selected, timeZone: zone
             ))
             Text(dateLabel)
                 .accessibilityLabel("Data e hora da conferência: \(dateLabel)")
@@ -114,11 +123,7 @@ struct MvpCheckAmount: View {
         if let minor {
             amount(minor)
         } else {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text("Indisponível")
-            }
-            .accessibilityElement(children: .combine)
+            Text("\(Text(LocalizedStringKey(title)).font(.body))\n\(Text("Indisponível").font(.body))")
         }
     }
 
@@ -127,13 +132,6 @@ struct MvpCheckAmount: View {
         let magnitude = MvpAccountViewModel.money(negative ? String(minor.dropFirst()) : minor)
         let positive = showSign && minor != "0" && !negative
         let sign = negative ? "−" : positive ? "+" : ""
-        let spokenSign = negative ? "menos " : positive ? "mais " : ""
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-            Text(sign + magnitude).monospacedDigit()
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(spokenSign + magnitude)
+        return Text("\(Text(LocalizedStringKey(title)).font(.body))\n\(Text(sign + magnitude).font(.body.monospacedDigit()))")
     }
 }

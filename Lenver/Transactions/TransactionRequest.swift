@@ -54,4 +54,16 @@ nonisolated struct TransactionRequest: Encodable, Equatable, Sendable {
         case occurredAt
         case clientMutationId
     }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(accountId, forKey: .accountId)
+        try container.encodeIfPresent(categoryId, forKey: .categoryId)
+        try container.encode(type, forKey: .type)
+        try container.encode(String(amountMinor), forKey: .amountMinor)
+        try container.encode(currency, forKey: .currency)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encode(occurredAt, forKey: .occurredAt)
+        try container.encode(clientMutationId, forKey: .clientMutationId)
+    }
 }

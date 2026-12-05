@@ -752,8 +752,8 @@ struct CreateTransactionViewModelTests {
             amountMinor: amountMinor,
             currency: "BRL",
             description: nil,
-            occurredAt: Date(timeIntervalSince1970: 1_785_436_800),
-            createdAt: Date(timeIntervalSince1970: 1_785_436_801)
+            occurredAt: MvpTimestamp(date: Date(timeIntervalSince1970: 1_785_436_800)),
+            createdAt: MvpTimestamp(date: Date(timeIntervalSince1970: 1_785_436_801))
         )
     }
 }

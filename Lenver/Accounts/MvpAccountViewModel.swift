@@ -4,6 +4,10 @@ import Observation
 @MainActor
 @Observable
 final class MvpAccountViewModel {
+    enum HistoryType: String, CaseIterable, Sendable, Hashable {
+        case all, income, expense
+    }
+
     enum State {
         case loading
         case loaded(MvpAccountSummary)
@@ -14,20 +18,46 @@ final class MvpAccountViewModel {
     private let service: MvpAccountService
     private let session: AuthenticationSession
     private let store: MvpIntentStore
+    private let auditIdentity: () -> (method: String?, appleAvailable: Bool)
+    var auditAuthMethod: String? { auditIdentity().method }
+    var auditAppleAvailable: Bool { auditIdentity().appleAvailable }
     private let canSend: @MainActor @Sendable () -> Bool
     private var generation: Int?
     private var principalID: UUID?
     private var selectedAccountID: UUID?
     private var pending: MvpIntent?
+    private(set) var pendingStatus: MvpIntentStatus?
+    private var confirmedIntent: MvpIntent?
+    var hasUnacknowledgedReceipt: Bool { confirmedIntent != nil }
+    var unacknowledgedReceiptID: UUID? {
+        switch confirmedIntent?.operation {
+        case .opening: confirmedIntent?.accountID == nil ? nil : confirmedIntent?.key
+        case .check: checkReceipt?.id
+        case .recovery: recoveryReceipt?.id
+        case .audit: auditReceipt?.id
+        default: nil
+        }
+    }
     private var storageReady = false
+    private var appliedHistoryKey: String?
+    private var historyRequestID = UUID()
     private(set) var state: State = .loading
     private(set) var preview: MvpOpening?
     private(set) var checkPreview: MvpCheckPreview?
     private(set) var recoveryReceipt: MvpRecoveryReceipt?
     private(set) var auditReceipt: MvpAuditReceipt?
+    private(set) var auditRefreshID: UUID?
     private(set) var checkReceipt: MvpCheckReceipt?
     private(set) var entries: [MvpHistoryEntry] = []
+    private(set) var recentEntries: [MvpHistoryEntry] = []
+    private(set) var recentHistoryAvailable = false
     private(set) var nextCursor: String?
+    private(set) var historyLoading = false
+    private(set) var historyMessage: String?
+    var historySearch = ""
+    var historyType: HistoryType = .all
+    var historyStartDate: Date?
+    var historyEndDate: Date?
     private(set) var confirmedID: UUID?
     private(set) var busy = false
     private(set) var message: String?
@@ -38,6 +68,16 @@ final class MvpAccountViewModel {
     var hasPendingTransaction: Bool { pending?.operation == .transaction }
     var hasPendingRecovery: Bool { pending?.operation == .recovery }
     var hasPendingAudit: Bool { pending?.operation == .audit }
+    var hasPendingContextualAudit: Bool {
+        guard let pending, pending.operation == .audit,
+              let input = try? JSONDecoder().decode(MvpAuditInput.self, from: pending.body) else { return false }
+        return input.action.needsContextualProof
+    }
+    var pendingAuditAction: MvpAuditInput.Action? {
+        guard let pending, pending.operation == .audit,
+              let input = try? JSONDecoder().decode(MvpAuditInput.self, from: pending.body) else { return nil }
+        return input.action
+    }
     var hasPendingBaseChange: Bool {
         guard let pending, pending.operation == .audit,
               let input = try? JSONDecoder().decode(MvpAuditInput.self, from: pending.body) else { return false }
@@ -45,17 +85,24 @@ final class MvpAccountViewModel {
     }
     var hasPendingCheck: Bool { pending?.operation == .check }
     var canWrite: Bool { storageReady && pending == nil && !busy }
+    var historyFilterKey: String {
+        [historySearch, historyType.rawValue,
+         historyStartDate.map { String($0.timeIntervalSince1970) } ?? "",
+         historyEndDate.map { String($0.timeIntervalSince1970) } ?? ""].joined(separator: "|")
+    }
 
     init(
         service: MvpAccountService,
         session: AuthenticationSession,
         store: MvpIntentStore = MvpIntentStore(),
+        auditIdentity: @escaping () -> (method: String?, appleAvailable: Bool) = { (nil, false) },
         canSend: @escaping @MainActor @Sendable () -> Bool = { true }
     ) {
         self.service = service
         self.session = session
         self.store = store
         self.canSend = canSend
+        self.auditIdentity = auditIdentity
     }
 
     func load(accountID: UUID? = nil, recover: Bool = false, keepSelection: Bool = false) async {
@@ -63,7 +110,7 @@ final class MvpAccountViewModel {
         busy = true
         defer { busy = false }
         if !keepSelection { selectedAccountID = accountID }
-        if pending == nil { message = nil }
+        if pending == nil && confirmedIntent == nil { message = nil }
         let expected = await session.currentGeneration()
         if generation == nil { generation = expected }
         guard generation == expected else { return }
@@ -71,44 +118,157 @@ final class MvpAccountViewModel {
         guard let summary = await read(generation: expected) else { return }
         do {
             try await checkSession(expected)
-            pending = try await store.load(environment: service.environmentID, principalID: summary.principalId)
+            let saved = try await store.load(environment: service.environmentID, principalID: summary.principalId)
             try await checkSession(expected)
             storageReady = true
+            pending = saved == confirmedIntent ? nil : saved
+            pendingStatus = nil
+            if saved == nil, confirmedIntent == nil {
+                do {
+                    let remote = try await service.pendingIntents(generation: expected)
+                    try await checkSession(expected)
+                    if let recovered = remote.first {
+                        let restored = try recovered.restore(
+                            environment: service.environmentID, principalID: summary.principalId
+                        )
+                        try await store.save(restored)
+                        try await checkSession(expected)
+                        pending = restored
+                        pendingStatus = recovered.status
+                    }
+                } catch is CancellationError {
+                    storageReady = false
+                    return
+                } catch {
+                    storageReady = false
+                    message = Self.pendingRecoveryMessage
+                }
+            }
         } catch is CancellationError {
             return
+        } catch MvpIntentStore.StorageError.missingProtectedIntent {
+            storageReady = false
+            message = String(localized: "O envio protegido está indisponível. Novos envios estão bloqueados.")
         } catch {
             storageReady = false
             message = "Armazenamento protegido indisponível. Tente consultar novamente antes de enviar."
         }
 
         if recover, let pending {
-            await resolve(pending, generation: expected)
+            if hasPendingContextualAudit {
+                message = Self.pendingRecoveryMessage
+            } else if pendingStatus == .closedNoEffect {
+                message = "Este envio foi encerrado sem efeito. Confirme para liberar o armazenamento local."
+            } else {
+                await resolve(pending, generation: expected, lookup: true)
+            }
         }
     }
 
     func loadMore() async {
-        guard !busy, let generation, let nextCursor,
+        guard !historyLoading, let generation, let nextCursor,
               case let .loaded(summary) = state, let accountID = summary.account?.id else { return }
-        busy = true
-        defer { busy = false }
+        let zone = summary.base.flatMap { TimeZone(identifier: $0.referenceZone) } ?? .current
+        let key = historyFilterKey + "|\(zone.identifier)"
+        guard key == appliedHistoryKey else { return }
+        let requestID = historyRequestID
+        historyLoading = true
+        defer { if requestID == historyRequestID { historyLoading = false } }
         do {
-            let page = try await service.history(accountID: accountID, cursor: nextCursor, generation: generation)
+            let page = try await service.history(
+                accountID: accountID, cursor: nextCursor,
+                filters: historyFilters(in: zone, includeDates: summary.base != nil), generation: generation
+            )
             try await identify(page.summary, generation: generation)
+            guard requestID == historyRequestID,
+                  key == historyFilterKey + "|\(zone.identifier)",
+                  page.summary.account?.id == accountID,
+                  page.summary.revision == summary.revision else { return }
             entries += page.entries
             self.nextCursor = page.nextCursor
+            historyMessage = nil
         } catch APIError.mvpConflict(code: "STALE_REVISION") {
-            if await read(generation: generation) != nil {
-                message = "O histórico mudou. Saldo e lançamentos foram atualizados."
-            }
+            guard requestID == historyRequestID else { return }
+            appliedHistoryKey = nil
+            self.nextCursor = nil
+            historyMessage = "O histórico mudou. Atualize as movimentações para continuar."
         } catch is CancellationError {
             return
         } catch {
-            message = "Não foi possível carregar mais lançamentos. Tente novamente."
+            guard requestID == historyRequestID else { return }
+            historyMessage = "Não foi possível carregar mais movimentações. Tente novamente."
         }
     }
 
-    func review(amount: String, start: Date, zone: TimeZone) async {
+    func applyHistoryFilters(in zone: TimeZone) async {
+        guard let generation, case let .loaded(summary) = state,
+              let accountID = summary.account?.id else { return }
+        let filters = historyFilters(in: zone, includeDates: summary.base != nil)
+        let key = historyFilterKey + "|\(zone.identifier)"
+        guard key != appliedHistoryKey else { return }
+        let requestID = UUID()
+        historyRequestID = requestID
+        historyLoading = true
+        entries = []
+        nextCursor = nil
+        historyMessage = nil
+        defer { if requestID == historyRequestID { historyLoading = false } }
+        do {
+            let page = try await service.history(accountID: accountID, filters: filters, generation: generation)
+            try await identify(page.summary, generation: generation)
+            guard requestID == historyRequestID, key == historyFilterKey + "|\(zone.identifier)",
+                  page.summary.account?.id == accountID else { return }
+            if filters.search == nil && filters.startDate == nil && filters.endDate == nil && filters.type == nil {
+                recentEntries = Array(page.entries.prefix(3))
+                recentHistoryAvailable = true
+            } else if page.summary.revision != summary.revision {
+                recentEntries = []
+                recentHistoryAvailable = false
+            }
+            state = .loaded(page.summary)
+            entries = page.entries
+            nextCursor = page.nextCursor
+            appliedHistoryKey = key
+        } catch is CancellationError {
+            return
+        } catch {
+            guard requestID == historyRequestID else { return }
+            historyMessage = "Não foi possível consultar as movimentações. Tente novamente."
+        }
+    }
+
+    func clearHistoryFilters() {
+        historySearch = ""
+        historyType = .all
+        historyStartDate = nil
+        historyEndDate = nil
+    }
+
+    private func historyFilters(in zone: TimeZone, includeDates: Bool = true) -> MvpHistoryFilters {
+        let search = historySearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return MvpHistoryFilters(
+            search: search.isEmpty ? nil : search,
+            startDate: includeDates ? historyStartDate.map { Self.civilDay($0, in: zone) } : nil,
+            endDate: includeDates ? historyEndDate.map { Self.civilDay($0, in: zone) } : nil,
+            type: historyType == .all ? nil : historyType.rawValue
+        )
+    }
+
+    private static func civilDay(_ date: Date, in zone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    func review(amount: String, start: Date, zone: TimeZone, accountID: UUID? = nil) async {
         guard let generation, principalID != nil, canWrite else { return }
+        if let accountID {
+            guard case let .loaded(summary) = state, summary.account?.id == accountID,
+                  summary.legacyAdoptionAvailable == true else { return }
+        }
         guard let baseMinor = Self.parseMinor(amount) else {
             message = "Informe um valor em reais com até duas casas decimais."
             return
@@ -117,9 +277,12 @@ final class MvpAccountViewModel {
         defer { busy = false }
         message = nil
         do {
-            let opening = MvpOpening(baseMinor: String(baseMinor), coverageStart: start, referenceZone: zone.identifier)
+            let opening = MvpOpening(
+                baseMinor: String(baseMinor), coverageStart: start, referenceZone: zone.identifier, accountId: accountID
+            )
             let result = try await service.preview(opening, generation: generation)
             try await checkSession(generation)
+            guard result.accountId == accountID else { throw APIError.invalidResponse }
             preview = result
         } catch is CancellationError {
             return
@@ -137,7 +300,7 @@ final class MvpAccountViewModel {
     func confirm() async {
         guard let generation, let principalID, !busy else { return }
         if let pending, pending.operation == .opening {
-            await retry()
+            await consultPendingOutcome()
             return
         }
         guard let preview, canWrite else { return }
@@ -145,7 +308,7 @@ final class MvpAccountViewModel {
         defer { busy = false }
         do {
             let intent = MvpIntent(
-                environment: service.environmentID, principalID: principalID, accountID: nil,
+                environment: service.environmentID, principalID: principalID, accountID: preview.accountId,
                 operation: .opening, key: UUID(), body: try APIClient.freeze(preview)
             )
             try await persist(intent, generation: generation)
@@ -227,14 +390,31 @@ final class MvpAccountViewModel {
         return page
     }
 
-    func previewRecovery(_ input: MvpRecoveryInput) async throws -> MvpRecoveryPreview {
+    func loadCheck(accountID: UUID, checkID: UUID, revision: String) async throws -> MvpCheckRecord {
         guard let generation else { throw CancellationError() }
-        let preview = try await service.previewRecovery(input, generation: generation)
+        let record = try await service.check(accountID: accountID, checkID: checkID,
+                                             revision: revision, generation: generation)
+        try await identify(record.summary, generation: generation)
+        guard record.summary.account?.id == accountID, record.summary.revision == revision,
+              record.entry.id == checkID else { throw APIError.invalidResponse }
+        return record
+    }
+
+    func previewRecovery(_ request: MvpRecoveryPreviewRequest) async throws -> MvpRecoveryPreview {
+        guard let generation else { throw CancellationError() }
+        let preview = try await service.previewRecovery(request, generation: generation)
         try await checkSession(generation)
-        guard preview.accountId == input.accountId, preview.checkId == input.checkId else {
+        guard preview.accountId == request.input.accountId, preview.checkId == request.input.checkId else {
             throw APIError.invalidResponse
         }
         return preview
+    }
+
+    func loadAttributions(accountID: UUID, checkID: UUID) async throws -> [MvpAttributionRecord] {
+        guard let generation else { throw CancellationError() }
+        let records = try await service.attributions(accountID: accountID, checkID: checkID, generation: generation)
+        try await checkSession(generation)
+        return records
     }
 
     func loadRecoveryHistory(accountID: UUID, cursor: String?, revision: String) async throws -> MvpHistoryPage {
@@ -249,6 +429,7 @@ final class MvpAccountViewModel {
     func confirmRecovery(_ confirmation: MvpRecoveryConfirmation) async {
         guard canWrite, let generation, let principalID else { return }
         busy = true
+        recoveryReceipt = nil
         defer { busy = false }
         do {
             let intent = MvpIntent(
@@ -262,6 +443,11 @@ final class MvpAccountViewModel {
         } catch {
             message = "Não foi possível proteger a recuperação no dispositivo. Nenhum envio foi iniciado."
         }
+    }
+
+    func refreshAfterRecovery() async {
+        guard let generation else { return }
+        _ = await read(generation: generation, keepingContext: true)
     }
 
     func previewAudit(_ input: MvpAuditInput) async throws -> MvpAuditPreview {
@@ -291,11 +477,12 @@ final class MvpAccountViewModel {
         return versions
     }
 
-    func confirmAudit(_ confirmation: MvpAuditConfirmation) async -> Bool {
+    func confirmAudit(_ confirmation: MvpAuditConfirmation, credential: MvpAuditCredential? = nil) async -> Bool {
         guard canWrite, confirmation.preview.previewToken != nil,
+              !confirmation.input.action.needsContextualProof || credential != nil,
               let generation, let principalID else { return false }
         busy = true
-        auditReceipt = nil
+        let previousReceiptID = auditReceipt?.id
         defer { busy = false }
         do {
             let intent = MvpIntent(
@@ -303,14 +490,38 @@ final class MvpAccountViewModel {
                 operation: .audit, key: UUID(), body: try APIClient.freeze(confirmation)
             )
             try await persist(intent, generation: generation)
-            await resolve(intent, generation: generation)
-            return auditReceipt != nil
+            var proofID: UUID?
+            if confirmation.input.action.needsContextualProof, let credential {
+                do {
+                    proofID = try await service.issueAuditProof(
+                        MvpAuditAuthorizationRequest(confirmation: confirmation, credential: credential),
+                        key: intent.key, generation: generation, canSend: canSend
+                    )
+                    try await checkSession(generation)
+                } catch {
+                    do {
+                        try await finish(intent, generation: generation)
+                        message = "Não foi possível verificar sua identidade. Nenhuma alteração foi enviada nesta tentativa."
+                    } catch {
+                        message = Self.pendingRecoveryMessage
+                    }
+                    return false
+                }
+            }
+            await resolve(intent, generation: generation, proofID: proofID)
+            return auditReceipt?.id != nil && auditReceipt?.id != previousReceiptID
         } catch is CancellationError {
             return false
         } catch {
             message = "Não foi possível proteger a alteração no dispositivo. Nenhum envio foi iniciado."
             return false
         }
+    }
+
+    func finishAttributionReview(_ receipt: MvpAuditReceipt) async {
+        guard let generation, receipt.id == auditReceipt?.id, receipt.id != auditRefreshID else { return }
+        auditRefreshID = receipt.id
+        _ = await read(generation: generation, keepingContext: true)
     }
 
     func startTransaction() {
@@ -324,19 +535,94 @@ final class MvpAccountViewModel {
                 return try await self.register(request, key: key, revision: revision)
             },
             disposableDemoAccountID: accountID,
-            occurrence: max(.now, base.coverageStart)
+            occurrence: max(.now, base.coverageStart.date)
         )
     }
 
-    func retry() async {
+    func consultPendingOutcome() async {
         guard let generation, let pending, storageReady, !busy else { return }
         busy = true
         defer { busy = false }
-        if pending.accountID != nil {
-            selectedAccountID = nil
-            guard await read(generation: generation) != nil else { return }
-        }
+        await resolve(pending, generation: generation, lookup: true)
+    }
+
+    func resubmitPendingIntent() async {
+        guard let generation, let pending, storageReady, !busy,
+              !hasPendingContextualAudit, pendingStatus != .closedNoEffect else { return }
+        busy = true
+        defer { busy = false }
         await resolve(pending, generation: generation)
+    }
+
+    func closePendingIntentWithoutEffect() async {
+        guard let generation, let intent = pending, storageReady, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await service.reserve(intent, generation: generation, canSend: canSend)
+            let outcome = try await service.close(intent, generation: generation, canSend: canSend)
+            try await checkSession(generation)
+            if outcome.status == .committed {
+                await resolve(intent, generation: generation, lookup: true)
+                return
+            }
+            guard outcome.status == .closedNoEffect else { throw APIError.invalidResponse }
+            try await service.acknowledge(intent, generation: generation, canSend: canSend)
+            try await checkSession(generation)
+            try await store.remove(intent)
+            try await checkSession(generation)
+            pending = nil
+            pendingStatus = nil
+            preview = nil
+            checkPreview = nil
+            message = "Envio encerrado sem efeito. Revise os dados antes de criar outra intenção."
+        } catch is CancellationError {
+            return
+        } catch {
+            message = Self.pendingRecoveryMessage
+        }
+    }
+
+    func resubmitPendingAudit(credential: MvpAuditCredential) async -> Bool {
+        guard let generation, let intent = pending, intent.operation == .audit,
+              hasPendingContextualAudit, storageReady, !busy,
+              pendingStatus != .closedNoEffect else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            let terms = try JSONDecoder().decode(MvpAuditIntentTerms.self, from: intent.body)
+            guard let token = terms.previewToken else { throw APIError.invalidResponse }
+            let request = MvpAuditResumeAuthorizationRequest(
+                confirmation: MvpAuditResumeConfirmation(
+                    input: terms.input, expectedRevision: terms.expectedRevision, previewToken: token
+                ),
+                credential: credential
+            )
+            let proofID = try await service.issueAuditProof(
+                request, key: intent.key, generation: generation, canSend: canSend
+            )
+            try await checkSession(generation)
+            await resolve(intent, generation: generation, proofID: proofID)
+            return confirmedIntent?.key == intent.key
+        } catch is CancellationError {
+            return false
+        } catch {
+            message = Self.pendingRecoveryMessage
+            return false
+        }
+    }
+
+    func acknowledgeReceipt() async {
+        guard let generation, let intent = confirmedIntent, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await discardAcknowledgedReceipt(intent, generation: generation)
+        } catch is CancellationError {
+            return
+        } catch {
+            message = String(localized: "Não foi possível concluir a gravação local. Tente recuperar o envio.")
+        }
     }
 
     private func register(_ request: TransactionRequest, key: UUID, revision: String) async throws -> TransactionResponse {
@@ -353,8 +639,10 @@ final class MvpAccountViewModel {
                 operation: .transaction, key: key, body: body
             )
             try await persist(intent, generation: generation)
-            transactionForm = nil
-            guard let transaction = await resolve(intent, generation: generation) else { throw CancellationError() }
+            guard let transaction = await resolve(intent, generation: generation) else {
+                transactionForm = nil
+                throw CancellationError()
+            }
             return transaction
         } catch is CancellationError {
             throw CancellationError()
@@ -365,19 +653,53 @@ final class MvpAccountViewModel {
         }
     }
 
-    private func read(generation: Int) async -> MvpAccountSummary? {
-        state = .loading
+    private func read(generation: Int, keepingContext: Bool = false) async -> MvpAccountSummary? {
+        if !keepingContext { state = .loading }
+        historyRequestID = UUID()
+        historyLoading = false
+        historyMessage = nil
+        appliedHistoryKey = nil
         entries = []
         nextCursor = nil
+        recentEntries = []
+        recentHistoryAvailable = false
         do {
             var summary = try await service.read(generation: generation, accountID: selectedAccountID)
             try await identify(summary, generation: generation)
             if let accountID = summary.account?.id {
-                let page = try await service.history(accountID: accountID, generation: generation)
+                let zone = summary.base.flatMap { TimeZone(identifier: $0.referenceZone) } ?? .current
+                let filters = historyFilters(in: zone, includeDates: summary.base != nil)
+                let hasFilters = filters.search != nil || filters.startDate != nil ||
+                    filters.endDate != nil || filters.type != nil
+                var recentPage: MvpHistoryPage?
+                if hasFilters {
+                    recentPage = try await service.history(
+                        accountID: accountID, filters: MvpHistoryFilters(), generation: generation
+                    )
+                    if let recentPage {
+                        try await identify(recentPage.summary, generation: generation)
+                    }
+                }
+                let page = try await service.history(
+                    accountID: accountID, filters: filters, generation: generation
+                )
                 try await identify(page.summary, generation: generation)
                 summary = page.summary
                 entries = page.entries
+                if let recentPage,
+                   recentPage.summary.account?.id == page.summary.account?.id,
+                   let revision = recentPage.summary.revision,
+                   revision == page.summary.revision {
+                    recentEntries = Array(recentPage.entries.prefix(3))
+                    recentHistoryAvailable = true
+                } else if !hasFilters {
+                    recentEntries = Array(page.entries.prefix(3))
+                    recentHistoryAvailable = true
+                }
                 nextCursor = page.nextCursor
+                appliedHistoryKey = historyFilterKey + "|\(zone.identifier)"
+            } else {
+                recentHistoryAvailable = true
             }
             state = .loaded(summary)
             return summary
@@ -396,20 +718,45 @@ final class MvpAccountViewModel {
     private func persist(_ intent: MvpIntent, generation: Int) async throws {
         try await checkSession(generation)
         guard canSend() else { throw CancellationError() }
+        if let confirmedIntent {
+            try await discardAcknowledgedReceipt(confirmedIntent, generation: generation)
+        }
         try await store.save(intent)
         try await checkSession(generation)
         pending = intent
+        pendingStatus = nil
+    }
+
+    private func discardAcknowledgedReceipt(_ intent: MvpIntent, generation: Int) async throws {
+        try await checkSession(generation)
+        do {
+            try await service.acknowledge(intent, generation: generation, canSend: canSend)
+        } catch APIError.http(statusCode: 404, message: _) {
+            // Receipts committed before durable reservations can be adopted at acknowledgement.
+            guard try await service.reserve(intent, generation: generation, canSend: canSend) == .committed else {
+                throw APIError.invalidResponse
+            }
+            try await service.acknowledge(intent, generation: generation, canSend: canSend)
+        }
+        try await checkSession(generation)
+        try await store.remove(intent)
+        try await checkSession(generation)
+        confirmedIntent = nil
     }
 
     @discardableResult
-    private func resolve(_ intent: MvpIntent, generation: Int) async -> TransactionResponse? {
+    private func resolve(
+        _ intent: MvpIntent, generation: Int, proofID: UUID? = nil, lookup: Bool = false
+    ) async -> TransactionResponse? {
+        var isAttribution = false
+        var isContextualAudit = false
         do {
             try await checkSession(generation)
             guard canSend(), storageReady, intent.principalID == principalID,
                   intent.environment == service.environmentID else { return nil }
             message = nil
 
-            if intent.operation != .opening {
+            if !lookup && intent.operation != .opening {
                 guard let target = intent.accountID, case let .loaded(summary) = state,
                       summary.status == .available || summary.baseSuspended == true,
                       summary.account?.id == target else {
@@ -425,34 +772,54 @@ final class MvpAccountViewModel {
             let confirmation: String
             switch intent.operation {
             case .opening:
-                guard intent.accountID == nil else { return nil }
-                let summary: MvpAccountSummary = try await service.send(intent, generation: generation, canSend: canSend)
+                let summary: MvpAccountSummary = try await outcome(intent, generation: generation, lookup: lookup)
                 try await identify(summary, generation: generation)
+                if let accountID = intent.accountID {
+                    guard summary.account?.id == accountID, summary.base != nil,
+                          summary.revision == "1" else { throw APIError.invalidResponse }
+                }
                 transaction = nil
                 check = nil
                 confirmation = "Conta confirmada."
             case .transaction:
-                let receipt: MvpTransactionReceipt = try await service.send(intent, generation: generation, canSend: canSend)
+                let receipt: MvpTransactionReceipt = try await outcome(intent, generation: generation, lookup: lookup)
                 guard receipt.accountId == intent.accountID, let value = receipt.transaction else { throw APIError.invalidResponse }
                 transaction = value
                 check = nil
                 confirmation = "Lançamento confirmado."
+            case .legacyTransaction:
+                let value: TransactionResponse = try await outcome(intent, generation: generation, lookup: lookup)
+                guard value.accountId == intent.accountID else { throw APIError.invalidResponse }
+                transaction = value
+                check = nil
+                confirmation = "Lançamento confirmado."
             case .check:
-                let receipt: MvpCheckReceipt = try await service.send(intent, generation: generation, canSend: canSend)
+                let receipt: MvpCheckReceipt = try await outcome(intent, generation: generation, lookup: lookup)
                 guard receipt.accountId == intent.accountID else { throw APIError.invalidResponse }
                 transaction = nil
                 check = receipt
                 confirmation = "Conferência confirmada. Você já pode registrar um lançamento."
             case .recovery:
-                let receipt: MvpRecoveryReceipt = try await service.send(intent, generation: generation, canSend: canSend)
-                guard receipt.accountId == intent.accountID else { throw APIError.invalidResponse }
+                let receipt: MvpRecoveryReceipt = try await outcome(intent, generation: generation, lookup: lookup)
+                let target = try JSONDecoder().decode(MvpRecoveryTarget.self, from: intent.body)
+                guard receipt.accountId == intent.accountID, receipt.authorId == intent.principalID,
+                      receipt.checkId == target.checkId,
+                      target.transactionId.map({ $0 == receipt.transactionId }) ?? true else {
+                    throw APIError.invalidResponse
+                }
                 transaction = nil
                 check = nil
                 recovery = receipt
                 confirmation = "Recuperação confirmada. A conferência foi atualizada."
             case .audit:
-                let receipt: MvpAuditReceipt = try await service.send(intent, generation: generation, canSend: canSend)
-                guard receipt.accountId == intent.accountID, receipt.authorId == intent.principalID else {
+                let terms = try JSONDecoder().decode(MvpAuditIntentTerms.self, from: intent.body)
+                isAttribution = terms.input.action.concernsAttribution
+                isContextualAudit = terms.input.action.needsContextualProof
+                let receipt: MvpAuditReceipt = try await outcome(
+                    intent, generation: generation, lookup: lookup, proofID: proofID
+                )
+                guard receipt.accountId == intent.accountID, receipt.authorId == intent.principalID,
+                      receipt.matches(terms.input, expectedRevision: terms.expectedRevision) else {
                     throw APIError.invalidResponse
                 }
                 transaction = nil
@@ -461,70 +828,81 @@ final class MvpAccountViewModel {
                 confirmation = "Alteração confirmada e registrada no histórico."
             }
 
-            try await finish(intent, generation: generation)
+            try await checkSession(generation)
+            // Keep the original lookup handle through process loss until the user acknowledges the outcome.
+            confirmedIntent = intent
+            pending = nil
+            pendingStatus = nil
+            preview = nil
+            checkPreview = nil
             confirmedID = transaction?.id
             checkReceipt = check
             if let recovery { recoveryReceipt = recovery }
-            if let audit { auditReceipt = audit }
+            if let audit {
+                auditReceipt = audit
+                if !isAttribution { auditRefreshID = audit.id }
+            }
             message = confirmation
             selectedAccountID = nil
-            _ = await read(generation: generation)
+            if recovery == nil && !isAttribution {
+                _ = await read(generation: generation, keepingContext: isContextualAudit)
+            }
             return transaction
         } catch is CancellationError {
             return nil
-        } catch let failure as APIError where Self.isDefinitiveRejection(failure) {
+        } catch APIError.mvpConflict(code: "STALE_REVISION") where !lookup {
             do {
-                try await finish(intent, generation: generation)
-                _ = await read(generation: generation)
-                if intent.operation == .recovery {
-                    switch failure {
-                    case APIError.mvpConflict(code: "EXTERNAL_REFERENCE_CONFLICT"):
-                        message = "A referência externa já está vinculada a outra recuperação. Revise os dados."
-                    case APIError.mvpConflict(code: "OCCURRENCE_TIME_REQUIRED"):
-                        message = "Informe a hora da despesa ou adie a recuperação."
-                    case APIError.mvpConflict(code: "MOVEMENT_ALREADY_LINKED"):
-                        message = "Esse lançamento já está vinculado a esta conferência."
-                    case APIError.mvpConflict(code: "MOVEMENT_INELIGIBLE"):
-                        message = "Esse lançamento não faz parte do saldo no corte da conferência."
-                    default:
-                        message = "A recuperação precisa de uma nova prévia. Revise os dados e tente novamente."
-                    }
-                } else if intent.operation == .audit {
-                    message = "A alteração precisa de nova revisão. Atualize os dados antes de confirmar."
-                } else if intent.operation == .check && failure == .mvpConflict(code: "OCCURRENCE_TIME_REQUIRED") {
-                    message = "Um lançamento informado só por dia torna esse horário ambíguo. Escolha outro corte."
-                } else if intent.operation == .check {
-                    message = "A conferência não foi confirmada. Revise novamente o valor, a data e a hora."
-                } else {
-                    message = "O envio foi recusado. Confira a conta, a data e os dados antes de tentar novamente."
+                let terms = try JSONDecoder().decode(RevisionTerms.self, from: intent.body)
+                let latest = try await service.read(generation: generation, accountID: intent.accountID)
+                try await identify(latest, generation: generation)
+                guard latest.account?.id == intent.accountID,
+                      let revision = latest.revision.flatMap(Int64.init),
+                      let expected = Int64(terms.expectedRevision), revision > expected else {
+                    message = Self.pendingRecoveryMessage
+                    return nil
                 }
+                _ = await read(generation: generation, keepingContext: isAttribution || isContextualAudit)
+                message = String(localized: "A conta mudou. O envio continua reservado. Encerre sem efeito antes de revisar e confirmar novos dados.")
             } catch is CancellationError {
                 return nil
             } catch {
-                message = "Não foi possível concluir a gravação local. Tente recuperar o envio."
+                message = Self.pendingRecoveryMessage
             }
+        } catch PendingOutcome.unknown {
+            message = Self.pendingRecoveryMessage
+        } catch APIError.mvpConflict(code: "INTENT_CLOSED_NO_EFFECT") {
+            pendingStatus = .closedNoEffect
+            message = "Este envio foi encerrado sem efeito. Confirme para liberar o armazenamento local."
+        } catch APIError.mvpConflict(code: "INTENT_RESUBMISSION_EXPIRED") {
+            message = "O prazo de reapresentação expirou. O resultado ainda precisa ser consultado ou encerrado pelo servidor."
         } catch APIError.mvpConflict(code: "IDEMPOTENCY_CONFLICT") {
             message = "A chave do envio entrou em conflito. Este envio continua pendente para verificação."
         } catch {
-            message = "A confirmação está pendente. Tente recuperar o mesmo envio."
+            message = intent.operation == .recovery || isAttribution
+                ? Self.pendingRecoveryMessage
+                : "A confirmação está pendente. Tente recuperar o mesmo envio."
         }
         return nil
     }
 
-    private static func isDefinitiveRejection(_ failure: APIError) -> Bool {
-        switch failure {
-        case .badRequest, .http(statusCode: 404, message: _),
-                .mvpConflict(code: "STALE_REVISION"), .mvpConflict(code: "BASE_REQUIRED"),
-                .mvpConflict(code: "BASE_SUSPENDED"),
-                .mvpConflict(code: "MVP_ACCOUNT_EXISTS"), .mvpConflict(code: "LEGACY_ADOPTION_BLOCKED"),
-                .mvpConflict(code: "OCCURRENCE_TIME_REQUIRED"),
-                .mvpConflict(code: "AUDIT_PREVIEW_REQUIRED"), .mvpConflict(code: "AUDIT_TARGET_INACTIVE"),
-                .mvpConflict(code: "EXTERNAL_REFERENCE_CONFLICT"),
-                .mvpConflict(code: "MOVEMENT_ALREADY_LINKED"), .mvpConflict(code: "MOVEMENT_INELIGIBLE"):
-            true
-        default:
-            false
+    private struct RevisionTerms: Decodable {
+        let expectedRevision: String
+    }
+
+    private enum PendingOutcome: Error {
+        case unknown
+    }
+
+    private func outcome<Response: Decodable & Sendable>(
+        _ intent: MvpIntent, generation: Int, lookup: Bool, proofID: UUID? = nil
+    ) async throws -> Response {
+        if lookup {
+            guard let receipt: Response = try await service.lookupReceipt(
+                intent, generation: generation, canSend: canSend
+            ) else { throw PendingOutcome.unknown }
+            return receipt
         }
+        return try await service.send(intent, generation: generation, proofID: proofID, canSend: canSend)
     }
 
     private func finish(_ intent: MvpIntent, generation: Int) async throws {
@@ -532,6 +910,7 @@ final class MvpAccountViewModel {
         try await store.remove(intent)
         try await checkSession(generation)
         pending = nil
+        pendingStatus = nil
         preview = nil
         checkPreview = nil
     }
@@ -546,6 +925,9 @@ final class MvpAccountViewModel {
         guard await session.hasActiveSession(generation: generation) else { throw CancellationError() }
         try Task.checkCancellation()
     }
+
+    private static let pendingRecoveryMessage =
+        String(localized: "A confirmação está pendente. O envio original continua protegido no dispositivo.")
 
     static func parseMinor(_ input: String) -> Int64? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)

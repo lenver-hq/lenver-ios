@@ -7,10 +7,10 @@ nonisolated struct MvpBaseVersion: Decodable, Identifiable, Sendable {
     let revision: String
     let action: String
     let baseMinor: String
-    let coverageStart: Date
+    let coverageStart: MvpTimestamp
     let referenceZone: String
     let reason: String?
-    let createdAt: Date
+    let createdAt: MvpTimestamp
 
     var title: String {
         switch action {
@@ -39,8 +39,8 @@ struct MvpBaseVersionsView: View {
                 Section {
                     MvpCheckAmount("Base registrada", minor: version.baseMinor)
                         .accessibilityIdentifier("mvp.base.version.amount.\(version.action)")
-                    LabeledContent("Início da cobertura", value: dateLabel(version.coverageStart, zone: version.referenceZone))
-                    LabeledContent("Registrado em", value: dateLabel(version.createdAt, zone: version.referenceZone))
+                    LabeledContent("Início da cobertura", value: dateLabel(version.coverageStart.date, zone: version.referenceZone))
+                    LabeledContent("Registrado em", value: dateLabel(version.createdAt.date, zone: version.referenceZone))
                     if let reason = version.reason { LabeledContent("Motivo", value: reason) }
                     LabeledContent("Revisão", value: version.revision)
                     LabeledContent {

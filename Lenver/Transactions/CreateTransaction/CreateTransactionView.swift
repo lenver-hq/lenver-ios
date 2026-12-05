@@ -31,10 +31,7 @@ struct CreateTransactionView: View {
     }
 
     private var primaryActionButton: some View {
-        CreateTransactionActionButton(
-            state: viewModel.state,
-            action: performPrimaryAction
-        )
+        CreateTransactionActionButton(state: viewModel.state, closesReceipt: onClose != nil, action: performPrimaryAction)
     }
 
     private var amountValidationError: CreateTransactionDisplayError? {
@@ -121,7 +118,7 @@ struct CreateTransactionView: View {
             }
             .frame(maxWidth: Self.contentMaxWidth)
             .frame(maxWidth: .infinity)
-            .navigationTitle("Create Transaction")
+            .navigationTitle(LocalizedStringKey(onClose == nil ? "Create Transaction" : "Registrar movimentação"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -148,7 +145,7 @@ struct CreateTransactionView: View {
             .onChange(of: viewModel.state) { _, state in
                 announceStatus(for: state)
             }
-            .interactiveDismissDisabled(viewModel.state.isBusy)
+            .interactiveDismissDisabled(viewModel.state.isBusy || (viewModel.state.isSuccess && onClose != nil))
         }
     }
 
@@ -172,7 +169,8 @@ struct CreateTransactionView: View {
 
     private func performPrimaryAction() {
         if viewModel.state.isSuccess {
-            viewModel.startAnotherTransaction()
+            if let onClose { onClose() }
+            else { viewModel.startAnotherTransaction() }
             return
         }
 

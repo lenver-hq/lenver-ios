@@ -1,5 +1,52 @@
 import Foundation
 
+nonisolated struct MvpTimestamp: Decodable, Equatable, Sendable {
+    let rawValue: String
+    let date: Date
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        try self.init(container.decode(String.self), codingPath: decoder.codingPath)
+    }
+
+    init(_ rawValue: String, codingPath: [any CodingKey] = []) throws {
+        guard rawValue.range(
+            of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$"#,
+            options: .regularExpression
+        ) != nil, let date = Self.parse(rawValue) else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: codingPath,
+                debugDescription: "Expected an RFC 3339 timestamp with at most six fractional digits."
+                )
+            )
+        }
+        self.rawValue = rawValue
+        self.date = date
+    }
+
+    init(date: Date) {
+        let totalMicroseconds = Int64((date.timeIntervalSince1970 * 1_000_000).rounded())
+        let normalized = Date(timeIntervalSince1970: Double(totalMicroseconds) / 1_000_000)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        let timestamp = formatter.string(from: normalized)
+        let seconds = Int64(floor(normalized.timeIntervalSince1970))
+        let fraction = totalMicroseconds - seconds * 1_000_000
+        rawValue = "\(timestamp.dropLast()).\(String(format: "%06lld", fraction))Z"
+        self.date = normalized
+    }
+
+    private static func parse(_ value: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: value) { return date }
+        let wholeSeconds = ISO8601DateFormatter()
+        wholeSeconds.formatOptions = [.withInternetDateTime]
+        return wholeSeconds.date(from: value)
+    }
+}
+
 nonisolated struct MvpAccountSummary: Decodable, Sendable {
     enum Status: String, Decodable, Sendable {
         case noAccount = "no_account"
@@ -10,11 +57,12 @@ nonisolated struct MvpAccountSummary: Decodable, Sendable {
     struct Account: Decodable, Identifiable, Sendable {
         let id: UUID
         let name: String
+        let createdAt: MvpTimestamp?
     }
 
     struct Base: Decodable, Sendable {
         let baseMinor: String
-        let coverageStart: Date
+        let coverageStart: MvpTimestamp
         let referenceZone: String
     }
 
@@ -26,19 +74,42 @@ nonisolated struct MvpAccountSummary: Decodable, Sendable {
     let balanceMinor: String?
     let baseSuspended: Bool?
     let revision: String?
-    let asOf: Date
+    let legacyAdoptionAvailable: Bool?
+    let asOf: MvpTimestamp
 }
 
 nonisolated struct MvpOpening: Codable, Sendable {
     let baseMinor: String
     let coverageStart: Date
     let referenceZone: String
+    let accountId: UUID?
+
+    init(baseMinor: String, coverageStart: Date, referenceZone: String, accountId: UUID? = nil) {
+        self.baseMinor = baseMinor
+        self.coverageStart = coverageStart
+        self.referenceZone = referenceZone
+        self.accountId = accountId
+    }
 }
 
 nonisolated struct MvpHistoryPage: Decodable, Sendable {
     let summary: MvpAccountSummary
     let entries: [MvpHistoryEntry]
     let nextCursor: String?
+}
+
+nonisolated struct MvpHistoryFilters: Sendable, Equatable {
+    let search: String?
+    let startDate: String?
+    let endDate: String?
+    let type: String?
+
+    init(search: String? = nil, startDate: String? = nil, endDate: String? = nil, type: String? = nil) {
+        self.search = search
+        self.startDate = startDate
+        self.endDate = endDate
+        self.type = type
+    }
 }
 
 nonisolated struct MvpHistoryEntry: Decodable, Identifiable, Sendable {
@@ -53,10 +124,40 @@ nonisolated struct MvpHistoryEntry: Decodable, Identifiable, Sendable {
     let type: TransactionType
     let amountMinor: String
     let description: String?
-    let occurredAt: Date
+    let occurredAt: MvpTimestamp?
     let occurrenceDay: String?
+    let occurrenceZone: String?
     let auditAction: String?
     let coverage: Coverage
+    let createdAt: MvpTimestamp
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        type = try container.decode(TransactionType.self, forKey: .type)
+        amountMinor = try container.decode(String.self, forKey: .amountMinor)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        occurredAt = try container.decodeIfPresent(MvpTimestamp.self, forKey: .occurredAt)
+        occurrenceDay = try container.decodeIfPresent(String.self, forKey: .occurrenceDay)
+        occurrenceZone = try container.decodeIfPresent(String.self, forKey: .occurrenceZone)
+        auditAction = try container.decodeIfPresent(String.self, forKey: .auditAction)
+        coverage = try container.decode(Coverage.self, forKey: .coverage)
+        createdAt = try container.decode(MvpTimestamp.self, forKey: .createdAt)
+
+        let hasCivilDay = occurrenceDay != nil
+        guard hasCivilDay != (occurredAt != nil),
+              hasCivilDay == (occurrenceZone != nil),
+              !hasCivilDay || occurrenceZone.flatMap({ TimeZone(identifier: $0) }) != nil else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .occurredAt, in: container,
+                debugDescription: "A movement must preserve either its exact instant or its IANA civil-day interval."
+            )
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, type, amountMinor, description, occurredAt, occurrenceDay, occurrenceZone, auditAction, coverage, createdAt
+    }
 }
 
 nonisolated struct MvpTransactionReceipt: Decodable, Sendable {
@@ -66,8 +167,8 @@ nonisolated struct MvpTransactionReceipt: Decodable, Sendable {
     let amountMinor: String
     let currency: String
     let description: String?
-    let occurredAt: Date
-    let createdAt: Date
+    let occurredAt: MvpTimestamp
+    let createdAt: MvpTimestamp
 
     var transaction: TransactionResponse? {
         guard let amount = Int(amountMinor), amount > 0 else { return nil }
@@ -94,9 +195,48 @@ nonisolated struct MvpTransactionPayload: Encodable, Sendable {
     }
 }
 
+nonisolated struct MvpAuditAuthorizationResponse: Decodable, Sendable {
+    let proofId: UUID
+}
+
 nonisolated struct MvpAccountService: Sendable {
     let apiClient: APIClient
     var environmentID: String { apiClient.environmentID }
+
+    func pendingIntents(generation: Int) async throws -> [MvpServerIntent] {
+        let result: MvpPendingIntents = try await apiClient.get(
+            path: "/mvp/intents/pending", expectedGeneration: generation
+        )
+        return result.intents
+    }
+
+    func reserve(_ intent: MvpIntent, generation: Int,
+                 canSend: @escaping @MainActor @Sendable () -> Bool) async throws -> MvpIntentStatus {
+        let result: MvpIntentReservationResponse = try await apiClient.post(
+            path: intent.operation.rawValue + "/reserve", frozenBody: intent.body,
+            headers: ["Idempotency-Key": intent.key.uuidString], expectedStatusCode: 200,
+            expectedGeneration: generation, canSend: canSend
+        )
+        return result.intent.status
+    }
+
+    func close(_ intent: MvpIntent, generation: Int,
+               canSend: @escaping @MainActor @Sendable () -> Bool) async throws -> MvpIntentResolution {
+        try await apiClient.post(
+            path: "/mvp/intents/close", frozenBody: try APIClient.freeze(MvpIntentConfirmation()),
+            headers: ["Idempotency-Key": intent.key.uuidString], expectedStatusCode: 200,
+            expectedGeneration: generation, canSend: canSend
+        )
+    }
+
+    func acknowledge(_ intent: MvpIntent, generation: Int,
+                     canSend: @escaping @MainActor @Sendable () -> Bool) async throws {
+        let _: MvpIntentAcknowledgement = try await apiClient.post(
+            path: "/mvp/intents/acknowledge", frozenBody: try APIClient.freeze(MvpIntentConfirmation()),
+            headers: ["Idempotency-Key": intent.key.uuidString], expectedStatusCode: 200,
+            expectedGeneration: generation, canSend: canSend
+        )
+    }
 
     func read(generation: Int, accountID: UUID? = nil) async throws -> MvpAccountSummary {
         let path = accountID.map { "/mvp/account/\($0.uuidString)" } ?? "/mvp/account"
@@ -110,11 +250,22 @@ nonisolated struct MvpAccountService: Sendable {
         )
     }
 
-    func history(accountID: UUID, cursor: String? = nil, generation: Int) async throws -> MvpHistoryPage {
-        try await apiClient.get(
+    func history(
+        accountID: UUID,
+        cursor: String? = nil,
+        filters: MvpHistoryFilters = MvpHistoryFilters(),
+        generation: Int
+    ) async throws -> MvpHistoryPage {
+        var queryItems: [URLQueryItem] = []
+        if let cursor { queryItems.append(URLQueryItem(name: "cursor", value: cursor)) }
+        if let search = filters.search { queryItems.append(URLQueryItem(name: "search", value: search)) }
+        if let startDate = filters.startDate { queryItems.append(URLQueryItem(name: "startDate", value: startDate)) }
+        if let endDate = filters.endDate { queryItems.append(URLQueryItem(name: "endDate", value: endDate)) }
+        if let type = filters.type { queryItems.append(URLQueryItem(name: "type", value: type)) }
+        return try await apiClient.get(
             path: "/mvp/account/\(accountID.uuidString)/history",
             expectedGeneration: generation,
-            queryItems: cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
+            queryItems: queryItems
         )
     }
 
@@ -136,10 +287,25 @@ nonisolated struct MvpAccountService: Sendable {
         )
     }
 
-    func previewRecovery(_ input: MvpRecoveryInput, generation: Int) async throws -> MvpRecoveryPreview {
+    func check(accountID: UUID, checkID: UUID, revision: String, generation: Int) async throws -> MvpCheckRecord {
+        try await apiClient.get(
+            path: "/mvp/account/\(accountID.uuidString)/checks/\(checkID.uuidString)",
+            expectedGeneration: generation,
+            queryItems: [URLQueryItem(name: "revision", value: revision)]
+        )
+    }
+
+    func previewRecovery(_ request: MvpRecoveryPreviewRequest, generation: Int) async throws -> MvpRecoveryPreview {
         try await apiClient.post(
-            path: "/mvp/recovery-previews", body: input, headers: [:],
+            path: "/mvp/recovery-previews", body: request, headers: [:],
             expectedStatusCode: 200, expectedGeneration: generation
+        )
+    }
+
+    func attributions(accountID: UUID, checkID: UUID, generation: Int) async throws -> [MvpAttributionRecord] {
+        try await apiClient.get(
+            path: "/mvp/account/\(accountID.uuidString)/checks/\(checkID.uuidString)/attributions",
+            expectedGeneration: generation
         )
     }
 
@@ -158,13 +324,78 @@ nonisolated struct MvpAccountService: Sendable {
                                 expectedGeneration: generation)
     }
 
-    func send<Response: Decodable & Sendable>(
+    func issueAuditProof<Request: Encodable & Sendable>(
+        _ request: Request, key: UUID, generation: Int,
+        canSend: @escaping @MainActor @Sendable () -> Bool
+    ) async throws -> UUID {
+        let result: MvpAuditAuthorizationResponse = try await apiClient.post(
+            path: "/mvp/audit-authorizations", frozenBody: APIClient.freeze(request),
+            headers: ["Idempotency-Key": key.uuidString], expectedStatusCode: 200,
+            expectedGeneration: generation, canSend: canSend
+        )
+        return result.proofId
+    }
+
+    func lookupReceipt<Response: Decodable & Sendable>(
         _ intent: MvpIntent, generation: Int, canSend: @escaping @MainActor @Sendable () -> Bool
+    ) async throws -> Response? {
+        let result: MvpReceiptOutcome<Response> = try await apiClient.post(
+            path: intent.operation.rawValue + "/receipt", frozenBody: intent.body,
+            headers: ["Idempotency-Key": intent.key.uuidString], expectedStatusCode: 200,
+            expectedGeneration: generation, canSend: canSend
+        )
+        return result.receipt
+    }
+
+    func send<Response: Decodable & Sendable>(
+        _ intent: MvpIntent, generation: Int, proofID: UUID? = nil,
+        canSend: @escaping @MainActor @Sendable () -> Bool
     ) async throws -> Response {
-        try await apiClient.post(
+        switch try await reserve(intent, generation: generation, canSend: canSend) {
+        case .committed:
+            guard let receipt: Response = try await lookupReceipt(
+                intent, generation: generation, canSend: canSend
+            ) else { throw APIError.invalidResponse }
+            return receipt
+        case .closedNoEffect:
+            throw APIError.mvpConflict(code: "INTENT_CLOSED_NO_EFFECT")
+        case .reserved:
+            break
+        }
+        var headers = ["Idempotency-Key": intent.key.uuidString]
+        if let proofID { headers["Contextual-Proof"] = proofID.uuidString }
+        return try await apiClient.post(
             path: intent.operation.rawValue, frozenBody: intent.body,
-            headers: ["Idempotency-Key": intent.key.uuidString],
-            expectedStatusCode: 201, expectedGeneration: generation, canSend: canSend
+            headers: headers,
+            expectedStatusCode: 201, expectedGeneration: generation, canSend: canSend, retryAfterUnauthorized: false
         )
     }
+}
+
+private nonisolated struct MvpPendingIntents: Decodable, Sendable {
+    let intents: [MvpServerIntent]
+}
+
+private nonisolated struct MvpIntentReservationResponse: Decodable, Sendable {
+    let intent: Intent
+
+    struct Intent: Decodable, Sendable {
+        let status: MvpIntentStatus
+    }
+}
+
+nonisolated struct MvpIntentResolution: Decodable, Sendable {
+    let status: MvpIntentStatus
+}
+
+private nonisolated struct MvpIntentConfirmation: Encodable, Sendable {
+    let confirmed = true
+}
+
+private nonisolated struct MvpIntentAcknowledgement: Decodable, Sendable {
+    let acknowledged: Bool
+}
+
+private nonisolated struct MvpReceiptOutcome<Response: Decodable & Sendable>: Decodable, Sendable {
+    let receipt: Response?
 }

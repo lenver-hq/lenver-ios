@@ -14,10 +14,32 @@ final class URLProtocolStub: URLProtocol {
 
     static func install(
         for baseURL: URL,
+        reservationHandler: Handler? = nil,
         handler: @escaping Handler
     ) {
+        let reservationPath = baseURL.appendingPathComponent("transactions")
+            .appendingPathComponent("reserve").path
         handlers.withLock { handlers in
-            handlers[baseURL.host!] = handler
+            handlers[baseURL.host!] = { request in
+                guard request.url?.path == reservationPath else {
+                    return try handler(request)
+                }
+
+                if let reservationHandler {
+                    return try reservationHandler(request)
+                }
+
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return .response(
+                    response,
+                    Data(#"{"intent":{"status":"reserved"}}"#.utf8)
+                )
+            }
         }
     }
 

@@ -1,27 +1,57 @@
 import SwiftUI
 import UIKit
 
+private struct MvpHistoryDayGroup: Identifiable {
+    let id: String
+    let title: String
+    let entries: [MvpHistoryEntry]
+}
+
 struct MvpAccountView: View {
     @State private var viewModel: MvpAccountViewModel
+    @State private var confirmsIntentClosure = false
     @State private var amount = ""
-    @State private var start = Date.now
+    @State private var start = Self.initialCoverageStart
     @State private var isOpening = false
     @State private var checkBase: MvpAccountSummary.Base?
+    @State private var selectedTab = 0
     @FocusState private var amountFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
-    private let zone = TimeZone.current
+    private let zone = Self.openingZone
     @Environment(\.locale) private var locale
     let onSignOut: () -> Void
     let onOpenIdentity: (() -> Void)?
 
+    private static var initialCoverageStart: Date {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-s06-ui-fixture"),
+           let date = ISO8601DateFormatter().date(from: "2026-11-18T11:00:00Z") {
+            return date
+        }
+        #endif
+        return .now
+    }
+
+    private static var openingZone: TimeZone {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-s06-ui-fixture"),
+           let zone = TimeZone(identifier: "America/Sao_Paulo") {
+            return zone
+        }
+        #endif
+        return .current
+    }
+
     init(
         service: MvpAccountService, session: AuthenticationSession, store: MvpIntentStore,
+        auditIdentity: @escaping () -> (method: String?, appleAvailable: Bool),
         onSignOut: @escaping () -> Void, onOpenIdentity: (() -> Void)? = nil
     ) {
         _viewModel = State(initialValue: MvpAccountViewModel(
-            service: service, session: session, store: store,
+            service: service, session: session, store: store, auditIdentity: auditIdentity,
             canSend: {
                 UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable
             }
@@ -31,81 +61,213 @@ struct MvpAccountView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                switch viewModel.state {
-                case .loading:
-                    ProgressView("Consultando conta…")
-                case .failed:
-                    Section {
-                        Text("Não foi possível consultar sua conta.")
-                        reloadButton
-                    }
-                case .unavailable:
-                    Section {
-                        Text("Saldo e histórico temporariamente indisponíveis.")
-                        reloadButton
-                    }
-                case let .loaded(summary):
-                    accountContent(summary)
-                    if let base = summary.base, let accountID = summary.account?.id {
-                        baseTools(base, accountID: accountID, suspended: summary.baseSuspended == true)
-                    }
+        TabView(selection: $selectedTab) {
+            NavigationStack { home }
+                .tabItem {
+                    Label("Início", systemImage: "house.fill")
+                        .accessibilityShowsLargeContentViewer()
+                        .accessibilityIdentifier("mvp.tab.home")
                 }
-
-                submissionStatus
-                if case let .loaded(summary) = viewModel.state, summary.account != nil {
-                    history(summary: summary, zone: summary.base.flatMap { TimeZone(identifier: $0.referenceZone) } ?? zone)
+                .tag(0)
+            movements
+                .tabItem {
+                    Label("Movimentações", systemImage: "list.bullet")
+                        .accessibilityShowsLargeContentViewer()
+                        .accessibilityIdentifier("mvp.tab.movements")
                 }
+                .tag(1)
+            review
+                .tabItem {
+                    Label("Conferências", systemImage: "list.clipboard.fill")
+                        .accessibilityShowsLargeContentViewer()
+                        .accessibilityIdentifier("mvp.tab.review")
+                }
+                .tag(2)
+        }
+        .sheet(isPresented: Binding(
+            get: { checkBase != nil },
+            set: { if !$0 { checkBase = nil } }
+        )) {
+            if let checkBase {
+                MvpCheckView(model: viewModel, base: checkBase).concealWhenInactive()
             }
-            .navigationTitle("Conta pessoal")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if let onOpenIdentity {
-                        Button("User Account", systemImage: "person.crop.circle", action: onOpenIdentity)
-                            .labelStyle(.iconOnly)
-                            .accessibilityShowsLargeContentViewer()
-                            .accessibilityIdentifier("identity.open")
-                    } else if dynamicTypeSize.isAccessibilitySize {
-                        Button("Sair", systemImage: "rectangle.portrait.and.arrow.right", action: onSignOut)
-                            .labelStyle(.iconOnly)
-                            .accessibilityShowsLargeContentViewer()
-                    } else {
-                        Button("Sair", action: onSignOut)
-                    }
-                }
-            }
-            .refreshable { await viewModel.load(recover: onOpenIdentity == nil, keepSelection: true) }
-            .sheet(isPresented: Binding(
-                get: { checkBase != nil },
-                set: { if !$0 { checkBase = nil } }
-            )) {
-                if let checkBase {
-                    MvpCheckView(model: viewModel, base: checkBase).concealWhenInactive()
-                }
-            }
-            .sheet(isPresented: Binding(
-                get: { viewModel.transactionForm != nil },
-                set: { if !$0 { viewModel.transactionForm = nil } }
-            )) {
-                if let form = viewModel.transactionForm,
-                   case let .loaded(summary) = viewModel.state, let base = summary.base {
-                    CreateTransactionView(
-                        viewModel: form,
-                        occurrenceRange: base.coverageStart...max(base.coverageStart, Date.now),
-                        occurrenceZone: TimeZone(identifier: base.referenceZone),
-                        onClose: { viewModel.transactionForm = nil }
-                    )
-                    .concealWhenInactive()
-                }
+        }
+        .sheet(isPresented: Binding(
+            get: { viewModel.transactionForm != nil },
+            set: { if !$0 { viewModel.transactionForm = nil } }
+        )) {
+            if let form = viewModel.transactionForm {
+                let base = transactionBase
+                CreateTransactionView(
+                    viewModel: form,
+                    occurrenceRange: base.map { $0.coverageStart.date...max($0.coverageStart.date, .now) },
+                    occurrenceZone: base.flatMap { TimeZone(identifier: $0.referenceZone) },
+                    onClose: { viewModel.transactionForm = nil }
+                )
+                .concealWhenInactive()
             }
         }
         .task(id: scenePhase) {
             guard scenePhase == .active, viewModel.transactionForm == nil, checkBase == nil else { return }
-            await viewModel.load(recover: onOpenIdentity == nil, keepSelection: true)
+            await viewModel.load(recover: true, keepSelection: true)
         }
         .onChange(of: viewModel.message) { _, message in
             if let message { UIAccessibility.post(notification: .announcement, argument: message) }
+        }
+        .confirmationDialog(
+            "Encerrar este envio sem efeito?", isPresented: $confirmsIntentClosure,
+            titleVisibility: .visible
+        ) {
+            Button("Encerrar sem efeito", role: .destructive) {
+                Task { await viewModel.closePendingIntentWithoutEffect() }
+            }
+            Button("Cancelar", role: .cancel) { }
+        } message: {
+            Text("O servidor verificará o recibo e encerrará a intenção atomicamente. Se já houver efeito, o recibo será recuperado.")
+        }
+    }
+
+    private var transactionBase: MvpAccountSummary.Base? {
+        guard case let .loaded(summary) = viewModel.state else { return nil }
+        return summary.base
+    }
+
+    private var home: some View {
+        Form {
+            switch viewModel.state {
+            case .loading:
+                ProgressView("Consultando conta…")
+            case .failed:
+                Section {
+                    Text("Não foi possível consultar sua conta.")
+                    reloadButton
+                }
+            case .unavailable:
+                Section {
+                    Text("Saldo e histórico temporariamente indisponíveis.")
+                    reloadButton
+                }
+            case let .loaded(summary):
+                accountContent(summary)
+                if let base = summary.base, let accountID = summary.account?.id {
+                    baseTools(base, accountID: accountID, suspended: summary.baseSuspended == true)
+                }
+                if summary.account != nil { recentMovements(summary: summary) }
+            }
+            submissionStatus
+        }
+        .navigationTitle("Início")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let onOpenIdentity {
+                    Button("User Account", systemImage: "person.crop.circle", action: onOpenIdentity)
+                        .labelStyle(.iconOnly)
+                        .accessibilityShowsLargeContentViewer()
+                        .accessibilityIdentifier("identity.open")
+                } else if dynamicTypeSize.isAccessibilitySize {
+                    Button("Sair", systemImage: "rectangle.portrait.and.arrow.right", action: onSignOut)
+                        .labelStyle(.iconOnly)
+                        .accessibilityShowsLargeContentViewer()
+                } else {
+                    Button("Sair", action: onSignOut)
+                }
+            }
+        }
+        .refreshable { await viewModel.load(recover: true, keepSelection: true) }
+    }
+
+    private var movements: some View {
+        NavigationStack {
+            Form {
+                if case let .loaded(summary) = viewModel.state, summary.account != nil {
+                    historyFilters(summary: summary)
+                    if let historyMessage = viewModel.historyMessage {
+                        Section {
+                            Text(LocalizedStringKey(historyMessage))
+                            Button("Tentar novamente") {
+                                Task {
+                                    if viewModel.nextCursor != nil {
+                                        await viewModel.loadMore()
+                                    } else {
+                                        await viewModel.applyHistoryFilters(in: referenceZone(summary))
+                                    }
+                                }
+                            }
+                        }
+                    } else if viewModel.entries.isEmpty && !viewModel.historyLoading {
+                        ContentUnavailableView.search(text: viewModel.historySearch)
+                    }
+                    ForEach(historyGroups(summary: summary)) { group in
+                        Section(group.title) {
+                            ForEach(group.entries) { entry in
+                                NavigationLink {
+                                    movementDetail(entry, summary: summary)
+                                } label: {
+                                    historyRow(entry, zone: referenceZone(summary))
+                                }
+                                .accessibilityIdentifier("mvp.history.entry")
+                            }
+                        }
+                    }
+                    if viewModel.historyLoading {
+                        ProgressView("Consultando movimentações…")
+                    }
+                    if viewModel.nextCursor != nil {
+                        Button("Carregar mais movimentações") { Task { await viewModel.loadMore() } }
+                            .disabled(viewModel.historyLoading)
+                    }
+                } else {
+                    stateMessage
+                }
+            }
+            .navigationTitle("Movimentações")
+            .scrollDismissesKeyboard(.immediately)
+            .task(id: "\(viewModel.historyFilterKey)|\(currentReferenceZone.identifier)") {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                guard !Task.isCancelled else { return }
+                await viewModel.applyHistoryFilters(in: currentReferenceZone)
+            }
+            .refreshable { await viewModel.load(recover: false, keepSelection: true) }
+        }
+    }
+
+    private var review: some View {
+        NavigationStack {
+            Group {
+                if case let .loaded(summary) = viewModel.state,
+                   let accountID = summary.account?.id {
+                    MvpChecksView(model: viewModel, accountID: accountID)
+                        .toolbar {
+                            if summary.status == .available, let base = summary.base {
+                                ToolbarItem(placement: .primaryAction) {
+                                    Button("Conferir saldo", systemImage: "plus") {
+                                        viewModel.editCheck()
+                                        checkBase = base
+                                    }
+                                    .disabled(!viewModel.canWrite)
+                                }
+                            }
+                        }
+                } else {
+                    Form { stateMessage }
+                        .navigationTitle("Conferências")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var stateMessage: some View {
+        switch viewModel.state {
+        case .loading:
+            ProgressView("Consultando conta…")
+        case .failed, .unavailable:
+            Section {
+                Text("Saldo e histórico temporariamente indisponíveis.")
+                reloadButton
+            }
+        case .loaded:
+            Text("Abra uma conta pessoal para consultar esta área.")
         }
     }
 
@@ -114,7 +276,7 @@ struct MvpAccountView: View {
         switch summary.status {
         case .noAccount:
             if isOpening {
-                openingForm
+                openingForm()
             } else {
                 Section {
                     Text("Você ainda não tem uma conta pessoal ativa.")
@@ -135,7 +297,18 @@ struct MvpAccountView: View {
             Section("Saldo") {
                 Text(summary.account?.name ?? "Conta existente")
                 Text("Saldo indisponível. Esta conta ainda não tem uma base confirmada.")
-                Button("Voltar à conta pessoal") { Task { await viewModel.load() } }
+                if summary.legacyAdoptionAvailable == true, summary.account != nil, !isOpening {
+                    Button("Definir base para esta conta") { isOpening = true }
+                        .disabled(!viewModel.canWrite)
+                }
+                Button("Voltar à conta pessoal") {
+                    isOpening = false
+                    viewModel.edit()
+                    Task { await viewModel.load() }
+                }
+            }
+            if isOpening, summary.legacyAdoptionAvailable == true, let account = summary.account {
+                openingForm(adopting: account)
             }
         case .unavailable:
             Section("Saldo") {
@@ -153,22 +326,22 @@ struct MvpAccountView: View {
                         .font(.title2.monospacedDigit())
                         .accessibilityIdentifier("mvp.account.balance")
                 }
-                Text("Consultado em \(dateLabel(summary.asOf, in: zone))")
+                Text("Consultado em \(dateLabel(summary.asOf.date, in: referenceZone(summary)))")
             }
             if let check = viewModel.checkReceipt, let base = summary.base {
                 Section("Conferência confirmada") {
                     MvpCheckValues(
-                        reference: check.referenceAt, zone: TimeZone(identifier: base.referenceZone) ?? zone,
+                        reference: check.referenceAt.date, zone: TimeZone(identifier: base.referenceZone) ?? zone,
                         observed: check.observedMinor, calculated: check.originalCalculatedMinor,
                         difference: check.originalDifferenceMinor
                     )
-                    Button("Registrar lançamento") { viewModel.startTransaction() }
+                    Button("Registrar movimentação") { viewModel.startTransaction() }
                         .disabled(!viewModel.canWrite)
                 }
             }
             Section {
                 if viewModel.checkReceipt == nil {
-                    Button("Registrar lançamento") { viewModel.startTransaction() }
+                    Button("Registrar movimentação") { viewModel.startTransaction() }
                         .disabled(!viewModel.canWrite)
                 }
                 if let base = summary.base {
@@ -188,12 +361,16 @@ struct MvpAccountView: View {
         }
     }
 
+    private var reloadButton: some View {
+        Button("Tentar novamente") { Task { await viewModel.load(recover: true, keepSelection: true) } }
+    }
+
     private func baseTools(_ base: MvpAccountSummary.Base, accountID: UUID, suspended: Bool) -> some View {
         let referenceZone = TimeZone(identifier: base.referenceZone) ?? zone
         return Section(suspended ? "Base em revisão" : "Base confirmada") {
             if !suspended && !viewModel.hasPendingBaseChange {
                 LabeledContent("Saldo inicial", value: MvpAccountViewModel.money(base.baseMinor))
-                LabeledContent("Início da cobertura", value: coverageLabel(base.coverageStart, in: base.referenceZone))
+                LabeledContent("Início da cobertura", value: coverageLabel(base.coverageStart.date, in: base.referenceZone))
             }
             if suspended {
                 NavigationLink("Conferências e pendências") {
@@ -216,7 +393,7 @@ struct MvpAccountView: View {
                             base: MvpAccountSummary.Base, zone: TimeZone) -> some View {
         NavigationLink {
             MvpAuditView(model: viewModel, accountID: accountID, action: action, base: base,
-                         coverageStart: base.coverageStart, zone: zone)
+                         coverageStart: base.coverageStart.date, zone: zone)
         } label: {
             Text(action.title)
         }
@@ -224,14 +401,10 @@ struct MvpAccountView: View {
         .disabled(!viewModel.canWrite)
     }
 
-    private var reloadButton: some View {
-        Button("Tentar novamente") { Task { await viewModel.load(recover: onOpenIdentity == nil, keepSelection: true) } }
-    }
-
     @ViewBuilder
     private var submissionStatus: some View {
         let isPending = viewModel.hasPendingOpening || viewModel.hasPendingTransaction || viewModel.hasPendingCheck || viewModel.hasPendingRecovery || viewModel.hasPendingAudit
-        if isPending || viewModel.message != nil || viewModel.confirmedID != nil {
+        if isPending || viewModel.hasUnacknowledgedReceipt || viewModel.message != nil || viewModel.confirmedID != nil {
             Section("Envio") {
                 if isPending {
                     if viewModel.busy {
@@ -239,8 +412,19 @@ struct MvpAccountView: View {
                     } else {
                         Text(viewModel.message ?? "Envio pendente de confirmação.")
                             .accessibilityIdentifier("mvp.intent.pending")
-                        Button("Recuperar envio") { Task { await viewModel.retry() } }
+                        Button("Consultar envio") { Task { await viewModel.consultPendingOutcome() } }
                             .accessibilityIdentifier("mvp.intent.retry")
+                        if !viewModel.hasPendingContextualAudit && viewModel.pendingStatus != .closedNoEffect {
+                            Button("Reapresentar envio") { Task { await viewModel.resubmitPendingIntent() } }
+                                .accessibilityIdentifier("mvp.intent.resubmit")
+                        }
+                        if viewModel.hasPendingContextualAudit {
+                            Text("A reapresentação desta alteração exige nova confirmação contextual na tela da alteração.")
+                        }
+                        Button("Encerrar sem efeito", role: .destructive) {
+                            confirmsIntentClosure = true
+                        }
+                        .accessibilityIdentifier("mvp.intent.close")
                     }
                 } else if let message = viewModel.message {
                     Text(LocalizedStringKey(message)).accessibilityIdentifier("mvp.account.message")
@@ -254,31 +438,182 @@ struct MvpAccountView: View {
                             .accessibilityIdentifier("mvp.transaction.confirmedID")
                     }
                 }
+                if let id = viewModel.unacknowledgedReceiptID {
+                    LabeledContent("Identificador do recibo") {
+                        Text(id.uuidString)
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("mvp.intent.receiptID")
+                    }
+                }
+                if viewModel.hasUnacknowledgedReceipt {
+                    Button("Concluir envio") { Task { await viewModel.acknowledgeReceipt() } }
+                        .disabled(viewModel.busy)
+                        .accessibilityIdentifier("mvp.intent.acknowledge")
+                }
             }
         }
     }
 
-    private func history(summary: MvpAccountSummary, zone: TimeZone) -> some View {
-        Section("Histórico") {
-            if viewModel.entries.isEmpty {
-                Text("Nenhum lançamento confirmado.")
+    private func recentMovements(summary: MvpAccountSummary) -> some View {
+        Section("Movimentações recentes") {
+            if !viewModel.recentHistoryAvailable {
+                Text("Movimentações recentes indisponíveis. Atualize para consultar.")
+            } else if viewModel.recentEntries.isEmpty {
+                Text("Nenhuma movimentação registrada.")
             }
-            ForEach(viewModel.entries) { entry in
-                if let base = summary.base, let accountID = summary.account?.id {
+            if let accountID = summary.account?.id {
+                ForEach(viewModel.recentEntries.prefix(3)) { entry in
                     NavigationLink {
                         MvpMovementAuditView(model: viewModel, entry: entry, accountID: accountID,
-                                             coverageStart: base.coverageStart, zone: zone)
-                    } label: { historyRow(entry, zone: zone) }
-                        .accessibilityIdentifier("mvp.history.entry")
-                } else {
-                    historyRow(entry, zone: zone).accessibilityIdentifier("mvp.history.entry")
+                                             base: summary.base,
+                                             allowsAudit: summary.base != nil && summary.baseSuspended != true
+                                                && !viewModel.hasPendingBaseChange,
+                                             zone: referenceZone(summary))
+                    } label: {
+                        historyRow(entry, zone: referenceZone(summary))
+                    }
+                    .accessibilityIdentifier("mvp.home.recentMovement")
                 }
             }
-            if viewModel.nextCursor != nil {
-                Button("Carregar mais lançamentos") { Task { await viewModel.loadMore() } }
-                    .disabled(viewModel.busy)
+            Button("Ver todas as movimentações") { selectedTab = 1 }
+                .accessibilityIdentifier("mvp.history.open")
+        }
+    }
+
+    private func historyFilters(summary: MvpAccountSummary) -> some View {
+        let referenceZone = referenceZone(summary)
+        return Section("Filtros") {
+            TextField("Buscar descrição", text: $viewModel.historySearch)
+                .submitLabel(.search)
+                .accessibilityIdentifier("mvp.history.search")
+            Picker("Tipo", selection: $viewModel.historyType) {
+                Text("Todas").tag(MvpAccountViewModel.HistoryType.all)
+                Text("Receitas").tag(MvpAccountViewModel.HistoryType.income)
+                Text("Despesas").tag(MvpAccountViewModel.HistoryType.expense)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("mvp.history.type")
+            if summary.base != nil {
+                if viewModel.historyStartDate != nil {
+                    historyDatePicker("Data inicial", selection: historyStartBinding, zone: referenceZone,
+                                      identifier: "mvp.history.startDate")
+                    Button("Remover data inicial") { viewModel.historyStartDate = nil }
+                } else {
+                    Button("Filtrar a partir de") { updateHistoryStart(.now) }
+                }
+                if viewModel.historyEndDate != nil {
+                    historyDatePicker("Data final", selection: historyEndBinding, zone: referenceZone,
+                                      identifier: "mvp.history.endDate")
+                    Button("Remover data final") { viewModel.historyEndDate = nil }
+                } else {
+                    Button("Filtrar até") { updateHistoryEnd(.now) }
+                }
+            } else {
+                Text("O período fica disponível após confirmar a zona de referência da conta.")
+                    .font(.footnote)
+            }
+            if viewModel.historyType != .all || viewModel.historyStartDate != nil ||
+                viewModel.historyEndDate != nil || !viewModel.historySearch.isEmpty {
+                Button("Limpar filtros", action: viewModel.clearHistoryFilters)
             }
         }
+    }
+
+    private func historyDatePicker(
+        _ title: LocalizedStringKey, selection: Binding<Date>, zone: TimeZone, identifier: String
+    ) -> some View {
+        let picker = DatePicker(title, selection: selection, displayedComponents: .date)
+            .environment(\.timeZone, zone)
+
+        return Group {
+            if horizontalSizeClass == .compact && dynamicTypeSize.isAccessibilitySize {
+                let format = Date.FormatStyle(date: .numeric, time: .omitted, locale: locale, timeZone: zone)
+                DisclosureGroup {
+                    picker
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                        .accessibilityIdentifier(identifier)
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(title)
+                        Text(selection.wrappedValue.formatted(format))
+                            .accessibilityIdentifier("\(identifier).value")
+                    }
+                }
+            } else {
+                picker.accessibilityIdentifier(identifier)
+            }
+        }
+    }
+
+    private var historyStartBinding: Binding<Date> {
+        Binding(
+            get: { viewModel.historyStartDate ?? .now },
+            set: updateHistoryStart
+        )
+    }
+
+    private var historyEndBinding: Binding<Date> {
+        Binding(
+            get: { viewModel.historyEndDate ?? .now },
+            set: updateHistoryEnd
+        )
+    }
+
+    private func updateHistoryStart(_ date: Date) {
+        viewModel.historyStartDate = date
+        if let end = viewModel.historyEndDate, end < date { viewModel.historyEndDate = date }
+    }
+
+    private func updateHistoryEnd(_ date: Date) {
+        viewModel.historyEndDate = date
+        if let start = viewModel.historyStartDate, start > date { viewModel.historyStartDate = date }
+    }
+
+    private func historyGroups(summary: MvpAccountSummary) -> [MvpHistoryDayGroup] {
+        let referenceZone = referenceZone(summary)
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = referenceZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        let grouped = Dictionary(grouping: viewModel.entries) { entry in
+            if let day = entry.occurrenceDay { return day }
+            return entry.occurredAt.map { formatter.string(from: $0.date) } ?? "invalid-occurrence"
+        }
+        return grouped.keys.sorted(by: >).compactMap { day in
+            guard let entries = grouped[day] else { return nil }
+            formatter.dateFormat = "yyyy-MM-dd"
+            guard let date = formatter.date(from: day) else {
+                return MvpHistoryDayGroup(id: day, title: day, entries: entries)
+            }
+            let title = date.formatted(Date.FormatStyle(
+                date: .abbreviated, time: .omitted, locale: locale, timeZone: referenceZone
+            ))
+            return MvpHistoryDayGroup(id: day, title: title, entries: entries)
+        }
+    }
+
+    @ViewBuilder
+    private func movementDetail(_ entry: MvpHistoryEntry, summary: MvpAccountSummary) -> some View {
+        if let accountID = summary.account?.id {
+            MvpMovementAuditView(model: viewModel, entry: entry, accountID: accountID, base: summary.base,
+                                 allowsAudit: summary.base != nil && summary.baseSuspended != true
+                                    && !viewModel.hasPendingBaseChange,
+                                 zone: referenceZone(summary))
+        } else {
+            ContentUnavailableView("Conta indisponível", systemImage: "tray")
+        }
+    }
+
+    private func referenceZone(_ summary: MvpAccountSummary) -> TimeZone {
+        summary.base.flatMap { TimeZone(identifier: $0.referenceZone) } ?? zone
+    }
+
+    private var currentReferenceZone: TimeZone {
+        guard case let .loaded(summary) = viewModel.state else { return zone }
+        return referenceZone(summary)
     }
 
     private func historyRow(_ entry: MvpHistoryEntry, zone: TimeZone) -> some View {
@@ -291,8 +626,8 @@ struct MvpAccountView: View {
                 .monospacedDigit()
             if let day = entry.occurrenceDay {
                 Text("Dia \(day), sem hora informada")
-            } else {
-                Text(dateLabel(entry.occurredAt, in: zone))
+            } else if let occurredAt = entry.occurredAt {
+                Text(dateLabel(occurredAt.date, in: zone))
             }
             if let description = entry.description { Text(description) }
             if entry.auditAction == "invalidate" { Text("Invalidado, sem efeito no saldo") }
@@ -308,16 +643,21 @@ struct MvpAccountView: View {
     }
 
     @ViewBuilder
-    private var openingForm: some View {
+    private func openingForm(adopting account: MvpAccountSummary.Account? = nil) -> some View {
         if let preview = viewModel.preview {
             Section("Revise a base inicial") {
+                if let account {
+                    LabeledContent("Conta existente", value: account.name)
+                }
                 LabeledContent("Saldo inicial", value: MvpAccountViewModel.money(preview.baseMinor))
                 LabeledContent("Início da cobertura", value: coverageLabel(preview.coverageStart, in: preview.referenceZone))
                 Text("O saldo inicial deve refletir o momento imediatamente anterior ao início da cobertura.")
                 if viewModel.busy {
                     ProgressView("Confirmando abertura…")
                 } else {
-                    Button("Confirmar abertura") { Task { await viewModel.confirm() } }
+                    Button(account == nil ? "Confirmar abertura" : "Confirmar adoção") {
+                        Task { await viewModel.confirm() }
+                    }
                         .disabled(!viewModel.canWrite)
                     Button("Editar base") { viewModel.edit() }
                 }
@@ -335,10 +675,12 @@ struct MvpAccountView: View {
                 if viewModel.busy {
                     ProgressView("Revisando base…")
                 } else {
-                    Button("Revisar abertura") {
+                    Button(account == nil ? "Revisar abertura" : "Revisar adoção") {
                         amountFocused = false
                         let minute = Date(timeIntervalSince1970: floor(start.timeIntervalSince1970 / 60) * 60)
-                        Task { await viewModel.review(amount: amount, start: minute, zone: zone) }
+                        Task {
+                            await viewModel.review(amount: amount, start: minute, zone: zone, accountID: account?.id)
+                        }
                     }
                     .disabled(!viewModel.canWrite)
                     Button("Cancelar", role: .cancel) { isOpening = false }

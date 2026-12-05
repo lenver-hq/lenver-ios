@@ -15,8 +15,8 @@ struct LenverLocaleTests {
     func currencyKeepsBRLAndUsesSelectedLanguageSeparators() {
         let brazilian = MvpAccountViewModel.money("123450", locale: LenverLocale.forLanguage("pt-BR"))
         let english = MvpAccountViewModel.money("123450", locale: LenverLocale.forLanguage("en"))
-        #expect(brazilian.filter { !$0.isWhitespace } == "R$1.234,50")
-        #expect(english.filter { !$0.isWhitespace } == "R$1,234.50")
+        #expect(brazilian == "R$\u{00A0}1.234,50")
+        #expect(english == "R$1,234.50")
     }
 
     @Test
