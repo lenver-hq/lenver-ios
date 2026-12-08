@@ -1,5 +1,17 @@
 import Foundation
 
+nonisolated final class StagingURLSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 nonisolated struct APIClient: Sendable {
     static let productionBaseURL = URL(string: "https://fintech-api-87yw.onrender.com")!
 
@@ -18,13 +30,18 @@ nonisolated struct APIClient: Sendable {
         self.authenticationSession = authenticationSession
     }
 
+    func currentGeneration() async -> Int? {
+        await authenticationSession?.currentGeneration()
+    }
+
     func get<Response>(
         path: String,
-        expectedGeneration: Int,
-        queryItems: [URLQueryItem] = []
+        expectedGeneration: Int? = nil,
+        queryItems: [URLQueryItem] = [],
+        headers: [String: String] = [:]
     ) async throws -> Response where Response: Decodable & Sendable {
         let data = try await execute(
-            path: path, method: "GET", body: nil, headers: [:],
+            path: path, method: "GET", body: nil, headers: headers,
             expectedStatusCode: 200, expectedGeneration: expectedGeneration,
             queryItems: queryItems
         )
@@ -56,7 +73,8 @@ nonisolated struct APIClient: Sendable {
         headers: [String: String],
         expectedStatusCode: Int,
         expectedGeneration: Int?,
-        canSend: (@MainActor @Sendable () -> Bool)? = nil
+        canSend: (@MainActor @Sendable () -> Bool)? = nil,
+        retryAfterUnauthorized: Bool = true
     ) async throws -> Response {
         let responseData = try await execute(
             path: path,
@@ -65,7 +83,8 @@ nonisolated struct APIClient: Sendable {
             headers: headers,
             expectedStatusCode: expectedStatusCode,
             expectedGeneration: expectedGeneration,
-            canSend: canSend
+            canSend: canSend,
+            retryAfterUnauthorized: retryAfterUnauthorized
         )
         return try decode(responseData)
     }
@@ -86,14 +105,7 @@ nonisolated struct APIClient: Sendable {
         expectedGeneration: Int? = nil
     ) async throws
     where Request: Encodable & Sendable {
-        let data: Data
-
-        do {
-            data = try APICoding.makeEncoder().encode(body)
-        } catch {
-            throw APIError.encoding
-        }
-
+        let data = try Self.freeze(body)
         _ = try await execute(
             path: path,
             method: "POST",
@@ -112,14 +124,15 @@ nonisolated struct APIClient: Sendable {
         expectedStatusCode: Int,
         expectedGeneration: Int? = nil,
         queryItems: [URLQueryItem] = [],
-        canSend: (@MainActor @Sendable () -> Bool)? = nil
+        canSend: (@MainActor @Sendable () -> Bool)? = nil,
+        retryAfterUnauthorized: Bool = true
     ) async throws -> Data {
         let url = path
             .split(separator: "/", omittingEmptySubsequences: true)
             .reduce(baseURL) { $0.appendingPathComponent(String($1)) }
 
         var request = URLRequest(url: queryItems.isEmpty ? url : url.appending(queryItems: queryItems))
-        if authenticationSession != nil || path.hasPrefix("/v1/auth/") {
+        if authenticationSession != nil || path.hasPrefix("/v1/auth/") || path.hasPrefix("/v1/deletions") {
             request.cachePolicy = .reloadIgnoringLocalCacheData
         }
         request.httpMethod = method
@@ -153,6 +166,13 @@ nonisolated struct APIClient: Sendable {
         if let canSend, !(await canSend()) { throw CancellationError() }
         let firstResponse = try await send(request)
         try await checkGeneration(requestGeneration)
+        if !retryAfterUnauthorized, firstResponse.response.statusCode == 401 {
+            await implicitSession?.invalidate(
+                expectedGeneration: requestGeneration,
+                rejectedAccessToken: firstToken
+            )
+            throw APIError.unauthorized(messages: [])
+        }
         guard firstResponse.response.statusCode == 401,
               let authenticationSession,
               let firstToken else {
@@ -347,10 +367,7 @@ private nonisolated enum APICoding {
     }
 
     private static func format(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        MvpTimestamp(date: date).rawValue
     }
 
     private static func parse(_ value: String) -> Date? {

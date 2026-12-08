@@ -114,6 +114,21 @@ actor AuthenticationSession {
         return claims.sid
     }
 
+    func principalID(generation expected: Int) throws -> UUID {
+        guard generation == expected, let tokens else { throw CancellationError() }
+        let segments = tokens.accessToken.split(separator: ".")
+        guard segments.count == 3 else { throw AuthenticationError.invalidTokenResponse }
+        var payload = String(segments[1]).replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        struct Claims: Decodable { let sub: UUID }
+        guard let data = Data(base64Encoded: payload),
+              let claims = try? JSONDecoder().decode(Claims.self, from: data) else {
+            throw AuthenticationError.invalidTokenResponse
+        }
+        return claims.sub
+    }
+
     func appleLinkSession() throws -> AppleLinkSession {
         guard tokens != nil, let passwordEmail else {
             throw AuthenticationError.request(.http(statusCode: 403, message: nil))
@@ -278,8 +293,9 @@ actor AuthenticationSession {
         }
     }
 
-    func invalidate(expectedGeneration: Int? = nil) async {
+    func invalidate(expectedGeneration: Int? = nil, rejectedAccessToken: String? = nil) async {
         if let expectedGeneration, generation != expectedGeneration { return }
+        if let rejectedAccessToken, tokens?.accessToken != rejectedAccessToken { return }
         passwordEmail = nil
         linkOperationID = nil
         generation += 1

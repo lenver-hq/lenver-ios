@@ -2,6 +2,88 @@ import XCTest
 
 final class IdentityV1IntegrationTests: XCTestCase {
     @MainActor
+    func testCoordinatedDeletionAfterReauthenticationAgainstLocalAPI() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let port = environment["LENVER_IDENTITY_TEST_PORT"],
+              let email = environment["LENVER_IDENTITY_TEST_EMAIL"] else {
+            throw XCTSkip("Requires a loopback API and a disposable synthetic account.")
+        }
+        continueAfterFailure = false
+        let portuguese = environment["LENVER_IDENTITY_TEST_LANGUAGE"] == "pt-BR"
+        func localized(_ english: String, _ brazilianPortuguese: String) -> String {
+            portuguese ? brazilianPortuguese : english
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-local-identity", "-AppleLanguages", portuguese ? "(pt-BR)" : "(en)",
+            "-AppleLocale", portuguese ? "pt_BR" : "en_US"
+        ]
+        app.launchEnvironment["LENVER_LOCAL_IDENTITY_PORT"] = port
+        app.launchEnvironment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] = "1"
+        app.launch()
+
+        let submit = app.buttons["authentication.submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 12))
+        let address = app.textFields[localized("Email", "E-mail")]
+        address.tap()
+        address.typeText(email)
+        let password = app.secureTextFields[localized("Password", "Senha")]
+        password.tap()
+        password.typeText("disposable interface password")
+        submit.tap()
+
+        let account = app.buttons["identity.open"]
+        XCTAssertTrue(account.waitForExistence(timeout: 12))
+        account.tap()
+        XCTAssertTrue(app.navigationBars[localized("User Account", "Conta do usuário")].waitForExistence(timeout: 8))
+        app.buttons[localized("Delete account", "Excluir conta")].tap()
+        XCTAssertTrue(app.staticTexts[localized("Review deletion", "Revisar exclusão")].waitForExistence(timeout: 8))
+        attach(app, "V6-A-01-deletion-review")
+
+        let reauthenticate = app.buttons["deletion.reauthenticate"]
+        let currentPassword = app.secureTextFields[localized("Current password", "Senha atual")]
+        currentPassword.tap()
+        currentPassword.typeText("disposable interface password")
+        reauthenticate.tap()
+        XCTAssertTrue(app.staticTexts[localized("Confirm deletion", "Confirmar exclusão")].waitForExistence(timeout: 8))
+        app.buttons["deletion.cancel"].tap()
+        XCTAssertTrue(app.staticTexts[localized("Review deletion", "Revisar exclusão")].waitForExistence(timeout: 5))
+
+        currentPassword.tap()
+        currentPassword.typeText("disposable interface password")
+        reauthenticate.tap()
+        let confirm = app.buttons["deletion.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        let submitDeletion = app.buttons.matching(identifier: "deletion.submit").firstMatch
+        XCTAssertTrue(submitDeletion.waitForExistence(timeout: 5))
+        submitDeletion.tap()
+
+        let statusTitle = localized("Deletion status", "Status da exclusão")
+        XCTAssertTrue(app.navigationBars[statusTitle].waitForExistence(timeout: 12))
+        let completed = app.staticTexts[localized("Completed", "Concluída")]
+        let checkStatus = app.buttons["deletion.checkStatus"]
+        let deadline = Date().addingTimeInterval(15)
+        while !completed.exists && Date() < deadline {
+            if checkStatus.waitForExistence(timeout: 2), checkStatus.isHittable {
+                checkStatus.tap()
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        XCTAssertTrue(completed.waitForExistence(timeout: 2))
+        XCTAssertFalse(account.exists)
+        attach(app, "V6-A-02-deletion-completed")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.navigationBars[statusTitle].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts[localized("Completed", "Concluída")].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["identity.open"].exists)
+        attach(app, "V6-A-03-status-after-relaunch")
+    }
+
+    @MainActor
     func testVerificationAccountAndSignOutAgainstLocalAPI() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let port = environment["LENVER_IDENTITY_TEST_PORT"],

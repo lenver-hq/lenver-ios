@@ -141,7 +141,7 @@ struct TransactionSuccessSummaryView: View {
             }
 
             LabeledContent("Type") {
-                Text(snapshot.type.displayName)
+                Text(LocalizedStringKey(snapshot.type.displayName))
             }
 
             if let description = snapshot.description {
@@ -173,7 +173,10 @@ struct TransactionSuccessSummaryView: View {
 
 struct CreateTransactionActionButton: View {
     let state: CreateTransactionViewState
+    let closesReceipt: Bool
     let action: () -> Void
+
+    private var isDone: Bool { state.isSuccess && closesReceipt }
 
     var body: some View {
         Button(action: action) {
@@ -182,20 +185,20 @@ struct CreateTransactionActionButton: View {
                     ProgressView()
                         .controlSize(.small)
                         .accessibilityHidden(true)
-                } else if state.isSuccess {
+                } else if state.isSuccess && !isDone {
                     Image(systemName: "plus")
                         .accessibilityHidden(true)
                 }
 
-                Text(state.primaryActionTitle)
+                Text(LocalizedStringKey(isDone ? "Done" : state.primaryActionTitle))
             }
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.glassProminent)
         .controlSize(.large)
         .disabled(state.isPrimaryActionDisabled)
-        .accessibilityLabel(state.primaryActionAccessibilityLabel)
-        .accessibilityHint(state.primaryActionAccessibilityHint)
+        .accessibilityLabel(Text(LocalizedStringKey(isDone ? "Done" : state.primaryActionAccessibilityLabel)))
+        .accessibilityHint(Text(LocalizedStringKey(isDone ? "" : state.primaryActionAccessibilityHint)))
         .accessibilityIdentifier("createTransaction.submit")
     }
 }

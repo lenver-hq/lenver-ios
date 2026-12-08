@@ -37,6 +37,11 @@ actor IdentityMethodIntentStore {
         try FileManager.default.removeItem(at: path)
     }
 
+    func clear(family: UUID) throws {
+        guard let intent = try load(family: family) else { return }
+        try remove(intent, family: family)
+    }
+
     private struct Record: Codable {
         let family: UUID
         let intent: IdentityMethodIntent

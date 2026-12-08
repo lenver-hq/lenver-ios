@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 nonisolated struct MvpIntent: Codable, Equatable, Sendable {
     enum Operation: String, Codable, Sendable {
@@ -8,6 +9,7 @@ nonisolated struct MvpIntent: Codable, Equatable, Sendable {
         case check = "/mvp/checks"
         case recovery = "/mvp/recoveries"
         case audit = "/mvp/audited-changes"
+        case legacyTransaction = "/transactions"
     }
 
     let environment: String
@@ -18,10 +20,83 @@ nonisolated struct MvpIntent: Codable, Equatable, Sendable {
     let body: Data
 }
 
+nonisolated enum MvpIntentStatus: String, Decodable, Sendable {
+    case reserved
+    case committed
+    case closedNoEffect = "closed_no_effect"
+}
+
+nonisolated struct MvpServerIntent: Decodable, Sendable {
+    let intentKey: UUID
+    let operation: String
+    let targetId: UUID?
+    let terms: [String: MvpJSONValue]
+    let status: MvpIntentStatus
+
+    func restore(environment: String, principalID: UUID) throws -> MvpIntent {
+        let operation: MvpIntent.Operation
+        switch self.operation {
+        case "mvp.account.open": operation = .opening
+        case "mvp.transactions.register": operation = .transaction
+        case "mvp.check.confirm": operation = .check
+        case "mvp.recovery.confirm": operation = .recovery
+        case "mvp.audit.confirm": operation = .audit
+        case "transactions.create": operation = .legacyTransaction
+        default: throw APIError.invalidResponse
+        }
+        let accountID: UUID?
+        if case let .string(value) = terms["accountId"] {
+            accountID = UUID(uuidString: value)
+        } else {
+            accountID = nil
+        }
+        return MvpIntent(
+            environment: environment, principalID: principalID, accountID: accountID,
+            operation: operation, key: intentKey, body: try APIClient.freeze(terms)
+        )
+    }
+}
+
+nonisolated enum MvpJSONValue: Codable, Sendable {
+    case null
+    case bool(Bool)
+    case integer(Int64)
+    case number(Double)
+    case string(String)
+    case array([MvpJSONValue])
+    case object([String: MvpJSONValue])
+
+    init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .null }
+        else if let decoded = try? value.decode(Bool.self) { self = .bool(decoded) }
+        else if let decoded = try? value.decode(Int64.self) { self = .integer(decoded) }
+        else if let decoded = try? value.decode(Double.self) { self = .number(decoded) }
+        else if let decoded = try? value.decode(String.self) { self = .string(decoded) }
+        else if let decoded = try? value.decode([MvpJSONValue].self) { self = .array(decoded) }
+        else { self = .object(try value.decode([String: MvpJSONValue].self)) }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .null: try value.encodeNil()
+        case let .bool(item): try value.encode(item)
+        case let .integer(item): try value.encode(item)
+        case let .number(item): try value.encode(item)
+        case let .string(item): try value.encode(item)
+        case let .array(item): try value.encode(item)
+        case let .object(item): try value.encode(item)
+        }
+    }
+}
+
 actor MvpIntentStore {
     enum StorageError: Error {
         case invalidProtection
         case differentIntent
+        case missingProtectedIntent
+        case keychain(OSStatus)
     }
 
     private let root: URL
@@ -36,6 +111,7 @@ actor MvpIntentStore {
         do {
             data = try Data(contentsOf: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            guard try anchor(at: url) == nil else { throw StorageError.missingProtectedIntent }
             return nil
         }
         try verifyProtection(url)
@@ -49,6 +125,7 @@ actor MvpIntentStore {
         guard intent.environment == environment, intent.principalID == principalID else {
             throw StorageError.differentIntent
         }
+        try protectAnchor(for: data, at: url)
         return intent
     }
 
@@ -60,15 +137,67 @@ actor MvpIntentStore {
         }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try excludeFromBackup(root)
-        try JSONEncoder().encode(intent).write(to: url, options: [.atomic, .completeFileProtection])
+        let data = try JSONEncoder().encode(intent)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
         try excludeFromBackup(url)
         try verifyProtection(url)
+        try protectAnchor(for: data, at: url)
     }
 
     func remove(_ intent: MvpIntent) throws {
         guard let current = try load(environment: intent.environment, principalID: intent.principalID) else { return }
         guard current == intent else { throw StorageError.differentIntent }
-        try FileManager.default.removeItem(at: location(environment: intent.environment, principalID: intent.principalID))
+        let url = location(environment: intent.environment, principalID: intent.principalID)
+        // If removal stops after deleting the anchor, the intact file still blocks a new intent.
+        let status = SecItemDelete(anchorQuery(at: url) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw StorageError.keychain(status) }
+        try FileManager.default.removeItem(at: url)
+    }
+
+    func clear(environment: String, principalID: UUID) throws {
+        guard let intent = try load(environment: environment, principalID: principalID) else { return }
+        try remove(intent)
+    }
+
+    private func anchorQuery(at url: URL) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.ferrari.lenver.mvp-intents",
+            kSecAttrAccount as String: url.lastPathComponent
+        ]
+    }
+
+    private func anchor(at url: URL) throws -> Data? {
+        var query = anchorQuery(at: url)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        switch SecItemCopyMatching(query as CFDictionary, &item) {
+        case errSecSuccess:
+            guard let digest = item as? Data else { throw StorageError.invalidProtection }
+            return digest
+        case errSecItemNotFound:
+            return nil
+        case let status:
+            throw StorageError.keychain(status)
+        }
+    }
+
+    private func protectAnchor(for data: Data, at url: URL) throws {
+        let digest = Data(SHA256.hash(data: data))
+        if let protectedDigest = try anchor(at: url) {
+            guard protectedDigest == digest else { throw StorageError.differentIntent }
+            return
+        }
+        var query = anchorQuery(at: url)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        query[kSecValueData as String] = digest
+        let status = SecItemAdd(query as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            guard try anchor(at: url) == digest else { throw StorageError.differentIntent }
+        } else if status != errSecSuccess {
+            throw StorageError.keychain(status)
+        }
     }
 
     private func location(environment: String, principalID: UUID) -> URL {

@@ -22,6 +22,7 @@ struct LenverApp: App {
         let baseURL: URL
         let session: URLSession
         let credentialStore: any CredentialStoring
+        let useMvpAccount: Bool
 
         do {
             environment = try AppEnvironment.resolve(
@@ -33,27 +34,30 @@ struct LenverApp: App {
             preconditionFailure("Invalid build or API configuration for the selected environment")
         }
 
+#if DEBUG
+        useMvpAccount = AppEnvironment.usesMvpAccount(
+            for: environment, arguments: ProcessInfo.processInfo.arguments, isDebugBuild: true
+        )
+#else
+        useMvpAccount = AppEnvironment.usesMvpAccount(
+            for: environment, arguments: ProcessInfo.processInfo.arguments, isDebugBuild: false
+        )
+#endif
+
         baseURL = environment.baseURL
         let useLegacyTransactions: Bool
 #if DEBUG
-        let useMvpAccount: Bool
-        if case .staging = environment {
-            useMvpAccount = ProcessInfo.processInfo.arguments.contains("-mvp-account") ||
-                ProcessInfo.processInfo.arguments.contains("-local-identity")
-        } else {
-            useMvpAccount = false
-        }
         useLegacyTransactions = !useMvpAccount
         if environment == .uiTesting {
-            session = URLSession(configuration: .ephemeral)
+            session = Self.makeSession(for: environment)
             credentialStore = UITestCredentialStore()
         } else if baseURL.scheme == "http", baseURL.host == "127.0.0.1",
                   ProcessInfo.processInfo.arguments.contains("-local-identity"),
                   ProcessInfo.processInfo.environment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] == "1" {
-            session = URLSession(configuration: .ephemeral)
+            session = Self.makeSession(for: environment)
             credentialStore = LocalIdentityTestCredentialStore(endpoint: baseURL)
         } else if let keychainService = environment.keychainService {
-            session = .shared
+            session = Self.makeSession(for: environment)
             credentialStore = KeychainCredentialStore(
                 service: useMvpAccount ? "\(keychainService).mvp.\(baseURL.absoluteString)" : keychainService
             )
@@ -62,7 +66,7 @@ struct LenverApp: App {
         }
 #else
         useLegacyTransactions = environment == .production
-        session = .shared
+        session = Self.makeSession(for: environment)
         credentialStore = KeychainCredentialStore(
             service: environment.keychainService ?? AppEnvironment.productionKeychainService
         )
@@ -99,7 +103,7 @@ struct LenverApp: App {
 #if DEBUG
         mvpAccountService = useMvpAccount ? MvpAccountService(apiClient: authenticatedClient) : nil
 #else
-        mvpAccountService = nil
+        mvpAccountService = useMvpAccount ? MvpAccountService(apiClient: authenticatedClient) : nil
 #endif
 
         identityService = useIdentityV1 ? IdentityService(
@@ -116,6 +120,21 @@ struct LenverApp: App {
             )
         )
         transactionService = useLegacyTransactions ? TransactionService(apiClient: authenticatedClient) : nil
+    }
+
+    private static func makeSession(for environment: AppEnvironment) -> URLSession {
+        switch environment {
+        case .production:
+            .shared
+        case .staging:
+            URLSession(
+                configuration: .ephemeral,
+                delegate: StagingURLSessionDelegate(),
+                delegateQueue: nil
+            )
+        case .uiTesting:
+            URLSession(configuration: .ephemeral)
+        }
     }
 
     var body: some Scene {

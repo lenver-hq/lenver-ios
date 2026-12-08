@@ -11,6 +11,37 @@ nonisolated struct MvpRecoveryInput: Encodable, Sendable {
     let externalReference: String?
 }
 
+nonisolated struct MvpRecoveryPreviewRequest: Encodable, Sendable {
+    let input: MvpRecoveryInput
+    let action: MvpRecoveryConfirmation.Action?
+    let transactionId: UUID?
+    let evidence: String?
+
+    init(
+        input: MvpRecoveryInput,
+        action: MvpRecoveryConfirmation.Action? = nil,
+        transactionId: UUID? = nil,
+        evidence: String? = nil
+    ) {
+        self.input = input
+        self.action = action
+        self.transactionId = transactionId
+        self.evidence = evidence
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try input.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(action, forKey: .action)
+        try container.encodeIfPresent(transactionId, forKey: .transactionId)
+        try container.encodeIfPresent(evidence, forKey: .evidence)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case action, transactionId, evidence
+    }
+}
+
 nonisolated struct MvpRecoveryConfirmation: Encodable, Sendable {
     enum Action: String, Encodable, Sendable {
         case link, create
@@ -21,6 +52,7 @@ nonisolated struct MvpRecoveryConfirmation: Encodable, Sendable {
     let action: Action
     let transactionId: UUID?
     let evidence: String
+    let previewToken: String
 
     func encode(to encoder: any Encoder) throws {
         try input.encode(to: encoder)
@@ -29,10 +61,12 @@ nonisolated struct MvpRecoveryConfirmation: Encodable, Sendable {
         try container.encode(action, forKey: .action)
         try container.encodeIfPresent(transactionId, forKey: .transactionId)
         try container.encode(evidence, forKey: .evidence)
+        try container.encode(true, forKey: .confirmed)
+        try container.encode(previewToken, forKey: .previewToken)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case expectedRevision, action, transactionId, evidence
+        case expectedRevision, action, transactionId, evidence, confirmed, previewToken
     }
 }
 
@@ -48,8 +82,9 @@ nonisolated struct MvpRecoveryPreview: Decodable, Sendable {
         let id: UUID
         let amountMinor: String
         let description: String?
-        let occurredAt: Date?
+        let occurredAt: MvpTimestamp?
         let occurrenceDay: String?
+        let occurrenceZone: String?
         let alreadyLinked: Bool
     }
 
@@ -62,14 +97,24 @@ nonisolated struct MvpRecoveryPreview: Decodable, Sendable {
     let projectedBalanceMinor: String?
     let projectedRemainingDifferenceMinor: String?
     let candidates: [Candidate]
+    let selectedMovement: Candidate?
     let existingRecovery: MvpRecoveryReceipt?
+    let previewToken: String?
 }
 
 nonisolated struct MvpRecoveryReceipt: Decodable, Sendable {
     let id: UUID
     let accountId: UUID
     let checkId: UUID
+    let authorId: UUID
+    let action: String
     let transactionId: UUID
+    let revision: String
+}
+
+nonisolated struct MvpRecoveryTarget: Decodable, Sendable {
+    let checkId: UUID
+    let transactionId: UUID?
 }
 
 nonisolated enum MvpRecoveryTime {

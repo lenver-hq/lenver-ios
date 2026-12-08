@@ -1,6 +1,488 @@
+import Foundation
 import XCTest
 
 final class MvpAccountIntegrationTests: XCTestCase {
+    func testS06HTTPSURLSessionPreflightAuthenticatesSyntheticOwner() async throws {
+        guard ProcessInfo.processInfo.environment["LENVER_S06_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable S06 HTTPS fixture.")
+        }
+        let baseURL = try XCTUnwrap(URL(string: "https://localhost:55469"))
+        let (readinessBody, readinessResponse) = try await URLSession.shared.data(
+            from: baseURL.appending(path: "/__s06/ready")
+        )
+        XCTAssertEqual((readinessResponse as? HTTPURLResponse)?.statusCode, 204)
+        XCTAssertTrue(readinessBody.isEmpty)
+
+        var request = URLRequest(url: baseURL.appending(path: "/auth/login"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "email": "s06@example.test",
+            "password": "fictional s06 password",
+        ])
+
+        // Staging uses URLSession.shared; keep the trust path identical to the app.
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let tokens = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertFalse(try XCTUnwrap(tokens["accessToken"] as? String).isEmpty)
+        XCTAssertFalse(try XCTUnwrap(tokens["refreshToken"] as? String).isEmpty)
+    }
+
+    @MainActor
+    func testV42AClassifiesPartialCoincidentAndInvertedCuts() throws {
+        let app = try launchV234Fixture(standardTextSize: true)
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$\u{00A0}820,00")
+        openChecks(app)
+        show(app, app.staticTexts["Divergência parcialmente explicada"].firstMatch)
+        show(app, app.staticTexts["Valores coincidentes no corte"].firstMatch)
+        let inverted = app.staticTexts["mvp.check.inverted"].firstMatch
+        show(app, inverted)
+        XCTAssertTrue(app.staticTexts.matching(identifier: "mvp.check.remainingDifference")
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "10,00", "10,00"))
+            .firstMatch.exists)
+        attachScreen(app, named: "S04 · inversão no corte")
+    }
+
+    @MainActor
+    func testV42AReopensTheAttributedEpisodeAndOffersInvestigation() throws {
+        let app = try launchV234Fixture(standardTextSize: true)
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$\u{00A0}801,00")
+        openChecks(app)
+        let reopened = app.staticTexts["Divergência reaberta"].firstMatch
+        show(app, reopened)
+        let remaining = app.staticTexts.matching(identifier: "mvp.check.remainingDifference").firstMatch
+        show(app, remaining)
+        XCTAssertTrue(accessibleText(remaining).contains("+R$\u{00A0}1,00"))
+        attachScreen(app, named: "S03 · reabertura atribuída e resíduo recalculado")
+        openRecovery(app)
+        XCTAssertTrue(app.navigationBars["Investigar divergência"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["mvp.recovery.amount"].exists)
+    }
+
+    @MainActor
+    func testV42AWithdrawsAndRestoresTheSameAttributionFromItsTrail() throws {
+        let app = try launchV234Fixture(standardTextSize: true)
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$\u{00A0}800,00")
+        openChecks(app)
+        show(app, app.staticTexts["Resolvida por lançamentos identificados"].firstMatch)
+        let trail = app.buttons["Trilha de atribuições"].firstMatch
+        show(app, trail)
+        tap(trail)
+        let action = app.buttons.matching(identifier: "mvp.attribution.audit").firstMatch
+        show(app, action)
+        XCTAssertEqual(action.label, "Retirar atribuição")
+        tap(action)
+
+        let preview = app.buttons["mvp.audit.preview"]
+        let confirm = app.buttons["mvp.audit.confirm"]
+        let error = app.staticTexts["mvp.audit.error"]
+        show(app, preview)
+        tap(preview)
+        show(app, error)
+        XCTAssertFalse(confirm.exists)
+        typeAudit(app, amount: nil, reason: "Comprovante precisa de nova revisao")
+        completeAttributionAudit(app, action: "Retirar atribuição")
+        show(app, app.staticTexts["Atribuição retirada"].firstMatch)
+        show(app, action)
+        waitForLabel(action, "Restaurar atribuição")
+        tap(action)
+
+        typeAudit(app, amount: nil, reason: "Comprovante revalidado")
+        show(app, error)
+        XCTAssertFalse(confirm.exists)
+        let evidence = app.descendants(matching: .any).matching(identifier: "mvp.audit.evidence").firstMatch
+        show(app, evidence)
+        tap(evidence)
+        evidence.typeText("Documento independente 9042")
+        show(app, preview)
+        tap(preview)
+        completeAttributionAudit(app, action: "Restaurar atribuição")
+        show(app, app.staticTexts["Atribuição restaurada"].firstMatch)
+        show(app, app.staticTexts["Documento independente 9042"].firstMatch)
+        XCTAssertTrue(app.staticTexts["Atribuição retirada"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Comprovante original 5821"].firstMatch.exists)
+        attachScreen(app, named: "Trilha · vínculo original, retirada e restauração")
+    }
+
+    @MainActor
+    private func completeAttributionAudit(_ app: XCUIApplication, action: String) {
+        let balance = app.descendants(matching: .any).matching(identifier: "mvp.audit.projectedBalance").firstMatch
+        show(app, balance)
+        XCTAssertTrue(accessibleText(balance).contains("R$\u{00A0}800,00"))
+        let difference = app.descendants(matching: .any).matching(identifier: "mvp.audit.projectedDifference").firstMatch
+        show(app, difference)
+        XCTAssertTrue(accessibleText(difference).contains("R$\u{00A0}0,00"))
+        let confirm = app.buttons["mvp.audit.confirm"]
+        show(app, confirm)
+        XCTAssertEqual(confirm.label, action)
+        attachScreen(app, named: "Revisão · \(action)")
+        tap(confirm)
+        let done = app.buttons["mvp.audit.done"]
+        show(app, done)
+        XCTAssertTrue(app.staticTexts["Identificador do recibo"].firstMatch.exists)
+        attachScreen(app, named: "Recibo · \(action)")
+        tap(done)
+    }
+
+    @MainActor
+    func testV41ReviewsDefersLinksAndRecordsDistinctExpenseAgainstLoopbackAPI() throws {
+        let app = try launchV234Fixture(standardTextSize: true)
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$\u{00A0}845,00")
+        openChecks(app)
+        let candidates = app.buttons.matching(identifier: "mvp.recovery.candidate")
+        let confirm = app.buttons["mvp.recovery.confirm"]
+        let link = app.buttons["mvp.recovery.reviewLink"]
+        let current = app.descendants(matching: .any).matching(identifier: "mvp.check.currentBalance").firstMatch
+        let remaining = app.staticTexts.matching(identifier: "mvp.check.remainingDifference").firstMatch
+        let deferAction = app.buttons["mvp.recovery.defer"]
+
+        openRecovery(app)
+        enterRecovery(app, amount: "10,00", time: "09:00:00")
+        show(app, app.buttons["mvp.recovery.history"])
+        XCTAssertEqual(candidates.count, 0)
+        XCTAssertFalse(link.exists)
+        show(app, deferAction)
+        tap(deferAction)
+        show(app, remaining)
+        XCTAssertTrue(accessibleText(remaining).contains("+R$\u{00A0}45,00"))
+        XCTAssertFalse(app.buttons["Trilha de atribuições"].exists)
+
+        for (amount, count) in [("5,00", 1), ("25,00", 2)] {
+            openRecovery(app)
+            enterRecovery(app, amount: amount, time: "")
+            show(app, candidates.firstMatch)
+            XCTAssertEqual(candidates.count, count)
+            XCTAssertFalse(link.exists)
+            XCTAssertFalse(confirm.exists)
+            if count == 1 {
+                show(app, deferAction)
+                tap(deferAction)
+            }
+        }
+
+        let selected = candidates.matching(NSPredicate(format: "label CONTAINS %@", "Comprovante 5821")).firstMatch
+        show(app, selected)
+        tap(selected)
+        typeRecoveryEvidence(app, "Comprovante sintético 5821")
+        show(app, link)
+        tap(link)
+        show(app, confirm)
+        XCTAssertEqual(confirm.label, "Confirmar vínculo")
+        attachScreen(app, named: "Revisão contextual do vínculo 5821")
+        tap(confirm)
+        finishV41Recovery(app)
+        show(app, current)
+        XCTAssertTrue(accessibleText(current).contains("R$\u{00A0}845,00"))
+        show(app, remaining)
+        XCTAssertTrue(accessibleText(remaining).contains("+R$\u{00A0}45,00"))
+
+        openRecovery(app)
+        enterRecovery(app, amount: "10,00", time: "09:00:00")
+        typeRecoveryEvidence(app, "Comprovante sintético 7744")
+        confirmDistinctRecovery(app)
+        finishV41Recovery(app)
+        show(app, current)
+        XCTAssertTrue(accessibleText(current).contains("R$\u{00A0}835,00"))
+        show(app, remaining)
+        XCTAssertTrue(accessibleText(remaining).contains("+R$\u{00A0}35,00"))
+    }
+
+    @MainActor
+    private func finishV41Recovery(_ app: XCUIApplication) {
+        let receipt = app.descendants(matching: .any).matching(identifier: "mvp.recovery.receipt").firstMatch
+        show(app, receipt)
+        XCTAssertNotNil(accessibleText(receipt).range(of: #"[0-9A-F]{8}-[0-9A-F]{4}-"#, options: .regularExpression))
+        attachScreen(app, named: "Recibo confirmado pelo servidor")
+        let done = app.buttons["mvp.recovery.done"]
+        show(app, done)
+        tap(done)
+        XCTAssertTrue(app.navigationBars["Conferências de saldo"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testV2HomeAccessibilityAgainstLoopbackAPI() throws {
+        let app = try launchV234Fixture()
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$\u{00A0}845,00")
+        XCTAssertTrue(app.navigationBars["Início"].exists)
+        let history = app.buttons["mvp.history.open"]
+        show(app, history)
+        XCTAssertTrue(history.isHittable)
+        app.swipeDown()
+        attachScreen(app, named: "Home antes da auditoria")
+        try auditV23Accessibility(app)
+    }
+
+    @MainActor
+    func testV3HistoryDatePickersFitAtXXXLAgainstLoopbackAPI() throws {
+        let app = try launchV234Fixture()
+        openV234History(app)
+        for (action, title, identifier, removal) in [
+            ("Filtrar a partir de", "Data inicial", "mvp.history.startDate", "Remover data inicial"),
+            ("Filtrar até", "Data final", "mvp.history.endDate", "Remover data final")
+        ] {
+            let activate = app.buttons[action]
+            show(app, activate)
+            tap(activate)
+            let label = app.staticTexts[title].firstMatch
+            let value = app.staticTexts["\(identifier).value"].firstMatch
+            show(app, value)
+            attachV234State(app, named: "\(title) em XXXL")
+            XCTAssertTrue(label.exists)
+            XCTAssertTrue(value.isHittable)
+            XCTAssertNotNil(value.label.range(of: #"^\s*\d{1,2}/\d{1,2}/\d{4}\s*$"#, options: .regularExpression))
+            for element in [label, value] {
+                XCTAssertGreaterThanOrEqual(element.frame.minX, app.frame.minX)
+                XCTAssertLessThanOrEqual(element.frame.maxX, app.frame.maxX)
+            }
+            let selectedDate = value.label
+            tap(label)
+            let picker = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+            XCTAssertTrue(picker.waitForExistence(timeout: 10))
+            show(app, picker)
+            attachV234State(app, named: "Calendário de \(title) em XXXL")
+            XCTAssertTrue(picker.isHittable)
+            let displayedDate = selectedDate.split(separator: "/")
+            let newDay = displayedDate.first.flatMap { Int($0) } == 1 ? 2 : 1
+            let day = picker.buttons.matching(
+                NSPredicate(format: "label CONTAINS %@", ", \(newDay) de ")
+            ).firstMatch
+            show(app, day)
+            tap(day)
+            show(app, label)
+            tap(label)
+            let updatedDate = value.label.split(separator: "/")
+            XCTAssertEqual(updatedDate.first.flatMap { Int($0) }, newDay)
+            XCTAssertEqual(updatedDate.dropFirst(), displayedDate.dropFirst())
+            let remove = app.buttons[removal]
+            show(app, remove)
+            tap(remove)
+            XCTAssertTrue(activate.exists)
+        }
+    }
+
+    @MainActor
+    func testV3MovementDetailAndAccessibilityAgainstLoopbackAPI() throws {
+        let app = try launchV234Fixture()
+        openV234History(app)
+        let expense = v234Expense(app)
+        show(app, expense)
+        tap(expense)
+        XCTAssertTrue(app.staticTexts["mvp.history.canonicalID"].waitForExistence(timeout: 10))
+        attachV234State(app, named: "Detalhe no topo")
+        let originalVersion = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Registro original")
+        ).firstMatch
+        func originalIsVisible() -> Bool {
+            guard originalVersion.exists else { return false }
+            let title = originalVersion.frame
+            let tabBar = app.tabBars.firstMatch
+            let bottom = tabBar.exists ? tabBar.frame.minY : app.frame.maxY
+            return title.minY >= app.navigationBars["Lançamento"].frame.maxY && title.maxY <= bottom
+        }
+
+        // Form materializes its sections as they scroll into view.
+        for _ in 0..<4 {
+            if originalIsVisible() { break }
+            app.swipeUp()
+        }
+        attachV234State(app, named: "Detalhe após procurar Registro original")
+        XCTAssertTrue(originalIsVisible(), "Registro original precisa estar inteiro na área visível")
+        try auditV23Accessibility(app)
+    }
+
+    @MainActor
+    func testV3SemanticNavigationPreservesFiltersAgainstLoopbackAPI() throws {
+        let app = try launchV234Fixture()
+        openV234History(app)
+        let type = app.segmentedControls["mvp.history.type"].buttons["Despesas"]
+        tap(type)
+        tap(app.buttons["Filtrar a partir de"])
+        let removeStartDate = app.buttons["Remover data inicial"]
+        XCTAssertTrue(removeStartDate.waitForExistence(timeout: 10))
+        let startDate = app.datePickers["mvp.history.startDate"]
+        let compactStartDate = app.staticTexts["mvp.history.startDate.value"].firstMatch
+        func selectedStartDate() -> String? {
+            compactStartDate.exists ? compactStartDate.label : startDate.value as? String
+        }
+        let initialDate = try XCTUnwrap(selectedStartDate())
+        let search = app.textFields["mvp.history.search"]
+        tap(search)
+        search.typeText("Padaria\n")
+        let expense = v234Expense(app)
+        show(app, expense)
+        tap(expense)
+        XCTAssertTrue(app.staticTexts["mvp.history.canonicalID"].waitForExistence(timeout: 10))
+        tap(app.navigationBars["Lançamento"].buttons.firstMatch)
+
+        func assertFilters() {
+            XCTAssertTrue(type.isSelected)
+            XCTAssertTrue(removeStartDate.exists)
+            XCTAssertEqual(selectedStartDate(), initialDate)
+            XCTAssertEqual(search.value as? String, "Padaria")
+        }
+        app.swipeDown()
+        attachV234State(app, named: "Filtros ao voltar do detalhe")
+        assertFilters()
+
+        let homeTab = app.buttons.matching(identifier: "mvp.tab.home").firstMatch
+        let movementsTab = app.buttons.matching(identifier: "mvp.tab.movements").firstMatch
+        tap(homeTab)
+        XCTAssertTrue(homeTab.isSelected)
+        XCTAssertTrue(app.navigationBars["Início"].exists)
+        let homeHistory = app.buttons["mvp.history.open"]
+        show(app, homeHistory)
+        XCTAssertTrue(homeHistory.isHittable)
+        attachScreen(app, named: "Home XXXL: ação inferior alcançável")
+        tap(movementsTab)
+        XCTAssertTrue(movementsTab.isSelected)
+        XCTAssertTrue(app.navigationBars["Movimentações"].waitForExistence(timeout: 10))
+        app.swipeDown()
+        attachV234State(app, named: "Filtros após alternar abas")
+        assertFilters()
+        show(app, expense)
+        XCTAssertTrue(expense.isHittable)
+
+        tap(homeTab)
+        app.swipeDown()
+        try auditV23Accessibility(app)
+    }
+
+    @MainActor
+    func testV3S02PreservesBalanceAgainstLoopbackAPI() throws {
+        let app = try launchV234Fixture()
+        let balance = app.staticTexts["mvp.account.balance"]
+        waitForLabel(balance, "R$\u{00A0}845,00")
+        let checkBalance = app.buttons["Conferir saldo"].firstMatch
+        show(app, checkBalance)
+        tap(checkBalance)
+        let observed = app.textFields["mvp.check.amount"]
+        tap(observed)
+        observed.typeText("800,00")
+        let reviewCheck = app.buttons["Revisar conferência"]
+        show(app, reviewCheck)
+        tap(reviewCheck)
+
+        assertV234S02Values(app, named: "Prévia da conferência S02")
+        let confirmCheck = app.buttons["Confirmar conferência"]
+        show(app, confirmCheck)
+        tap(confirmCheck)
+        let done = app.buttons["mvp.check.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        assertV234S02Values(app, named: "Recibo da conferência S02")
+        show(app, done)
+        tap(done)
+        waitForLabel(balance, "R$\u{00A0}845,00")
+        attachScreen(app, named: "Saldo preservado após S02")
+    }
+
+    @MainActor
+    private func openV234History(_ app: XCUIApplication) {
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$\u{00A0}845,00")
+        let openHistory = app.buttons["mvp.history.open"]
+        show(app, openHistory)
+        XCTAssertTrue(openHistory.isHittable)
+        tap(openHistory)
+    }
+
+    @MainActor
+    private func v234Expense(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "mvp.history.entry")
+            .containing(NSPredicate(format: "label CONTAINS %@", "Padaria V234")).firstMatch
+    }
+
+    @MainActor
+    private func assertV234S02Values(_ app: XCUIApplication, named name: String) {
+        let difference = app.staticTexts.matching(identifier: "mvp.check.originalDifference").firstMatch
+        let visible = difference.waitForExistence(timeout: 10)
+        attachV234State(app, named: name)
+        XCTAssertTrue(visible)
+        XCTAssertTrue(accessibleText(difference).contains("+R$\u{00A0}45,00"))
+        for (label, amount) in [("Valor informado", "800,00"), ("Saldo calculado na conferência", "845,00")] {
+            let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            XCTAssertTrue(accessibleText(row).contains("R$\u{00A0}" + amount))
+        }
+    }
+
+    @MainActor
+    private func attachV234State(_ app: XCUIApplication, named name: String) {
+        attachScreen(app, named: name)
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "\(name) — hierarquia"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+    }
+
+    @MainActor
+    private func auditV23Accessibility(_ app: XCUIApplication) throws {
+        try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription]) { issue in
+            let element = issue.element?.debugDescription ?? "Elemento não identificado"
+            let attachment = XCTAttachment(string: "\(issue.detailedDescription)\n\(element)")
+            attachment.name = "Elemento apontado pela auditoria"
+            attachment.lifetime = .keepAlways
+            self.add(attachment)
+            return false
+        }
+    }
+
+    @MainActor
+    func testTransactionReceiptAgainstLoopbackAPI() throws {
+        let app = try launchV234Fixture()
+        let balance = app.staticTexts["mvp.account.balance"]
+        openV234Account(app)
+        register(app, amountDigits: "5500", description: "Padaria V234", verifyV234Receipt: true)
+        waitForLabel(balance, "R$\u{00A0}845,00")
+        attachScreen(app, named: "Saldo após Concluir")
+    }
+
+    @MainActor
+    private func launchV234Fixture(standardTextSize: Bool = false) throws -> XCUIApplication {
+        let environment = ProcessInfo.processInfo.environment
+        guard let port = environment["LENVER_V234_TEST_PORT"],
+              let email = environment["LENVER_V234_TEST_EMAIL"] else {
+            throw XCTSkip("Requires a fresh synthetic holder on a disposable loopback API.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-local-identity"]
+        configureAppLocale(app, language: "pt-BR", region: "pt_BR")
+        if !standardTextSize && environment["LENVER_V234_USE_SYSTEM_TEXT_SIZE"] != "1" {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launchEnvironment["LENVER_LOCAL_IDENTITY_PORT"] = port
+        app.launchEnvironment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] = "1"
+        app.launch()
+        if app.buttons["identity.open"].waitForExistence(timeout: 2) {
+            tap(app.buttons["identity.open"])
+            tap(app.buttons["Sair"].firstMatch)
+            tap(app.sheets.buttons["Sair"].firstMatch)
+        }
+        tap(app.textFields["E-mail"])
+        app.textFields["E-mail"].typeText(email)
+        tap(app.secureTextFields["Senha"])
+        app.secureTextFields["Senha"].typeText("disposable interface password")
+        tap(app.buttons["authentication.submit"])
+        return app
+    }
+
+    @MainActor
+    private func openV234Account(_ app: XCUIApplication) {
+        let openAccount = app.buttons["Abrir conta pessoal em reais"]
+        let balance = app.staticTexts["mvp.account.balance"]
+        tap(openAccount)
+        let openingAmount = app.textFields["mvp.account.openingAmount"]
+        tap(openingAmount)
+        openingAmount.typeText("900,00")
+        let reviewOpening = app.buttons["Revisar abertura"]
+        show(app, reviewOpening)
+        tap(reviewOpening)
+        let confirmOpening = app.buttons["Confirmar abertura"]
+        show(app, confirmOpening)
+        tap(confirmOpening)
+        waitForLabel(balance, "R$\u{00A0}900,00")
+    }
+
     @MainActor
     func testI1BRegistersAndRecoversCommittedSendAcrossRelaunchOverHTTPS() async throws {
         guard ProcessInfo.processInfo.environment["FINTECH_I1B_HTTPS_TEST"] == "1" else {
@@ -32,7 +514,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         let expenseID = try XCTUnwrap(UUID(uuidString: confirmed.label))
         attachScreen(app, named: "Despesa confirmada")
 
-        register(app, amountDigits: "1000", description: "FICTITIOUS-I1B-RECOVERY", income: true)
+        register(app, amountDigits: "1000", description: "FICTITIOUS-I1B-RECOVERY", income: true, expectsReceipt: false)
         let pending = app.staticTexts["mvp.intent.pending"]
         show(app, pending)
         XCTAssertTrue(app.buttons["mvp.intent.retry"].exists)
@@ -128,8 +610,8 @@ final class MvpAccountIntegrationTests: XCTestCase {
         let confirm = app.buttons["Confirmar conferência"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         let original = app.descendants(matching: .any)["mvp.check.originalDifference"]
-        XCTAssertEqual(original.label, "Divergência original")
-        XCTAssertEqual(original.value as? String, "mais R$ 45,00")
+        XCTAssertTrue(original.label.contains("Divergência original"))
+        XCTAssertTrue(accessibleText(original).contains("+R$ 45,00"))
         XCTAssertTrue(app.staticTexts["mvp.check.reference"].exists)
         attachScreen(app, named: "Prévia do saldo observado e da diferença assinada")
         tap(confirm)
@@ -155,11 +637,11 @@ final class MvpAccountIntegrationTests: XCTestCase {
         signIn(app, email: "i2-a@example.test", password: "fictional i2 password")
         waitForLabel(balance, "R$ 845,00")
         show(app, original)
-        XCTAssertEqual(original.value as? String, "mais R$ 45,00")
+        XCTAssertTrue(accessibleText(original).contains("+R$ 45,00"))
         XCTAssertFalse(pending.exists)
         attachScreen(app, named: "Conferência recuperada com ação para registrar lançamento")
 
-        register(app, amountDigits: "1800", description: "FICTITIOUS-I2-COFFEE")
+        register(app, amountDigits: "1800", description: "FICTITIOUS-I2-COFFEE", expectsReceipt: false)
         show(app, pending)
         XCTAssertFalse(app.staticTexts["mvp.transaction.confirmedID"].exists)
         app.terminate()
@@ -181,15 +663,15 @@ final class MvpAccountIntegrationTests: XCTestCase {
         tap(retryList)
         show(app, current)
         XCTAssertEqual(current.label, "Saldo calculado atual")
-        XCTAssertEqual(current.value as? String, "R$ 827,00")
+        XCTAssertTrue(accessibleText(current).contains("R$ 827,00"))
         attachScreen(app, named: "Saldo calculado atual em Dynamic Type máximo")
         try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription])
         show(app, original)
-        XCTAssertEqual(original.value as? String, "mais R$ 45,00")
+        XCTAssertTrue(accessibleText(original).contains("+R$ 45,00"))
         XCTAssertTrue(app.staticTexts["mvp.check.reference"].exists)
         let remaining = app.descendants(matching: .any)["mvp.check.remainingDifference"]
         show(app, remaining)
-        XCTAssertEqual(remaining.value as? String, "mais R$ 45,00")
+        XCTAssertTrue(accessibleText(remaining).contains("+R$ 45,00"))
         try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription])
         attachScreen(app, named: "Saldo atual e pendência histórica com Dynamic Type máximo")
         tap(app.navigationBars.firstMatch.buttons.firstMatch)
@@ -236,7 +718,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         tap(deferAction)
         let current = app.descendants(matching: .any)["mvp.check.currentBalance"]
         show(app, current)
-        XCTAssertEqual(current.value as? String, "R$ 827,00")
+        XCTAssertTrue(accessibleText(current).contains("R$ 827,00"))
         let deferredRequestCount = try await recoveryRequestCount(baseURL)
         XCTAssertEqual(deferredRequestCount, "0")
 
@@ -250,12 +732,14 @@ final class MvpAccountIntegrationTests: XCTestCase {
         XCTAssertTrue(historicalExpense.label.contains("Despesa anterior"))
         tap(historicalExpense)
         typeRecoveryEvidence(app, "Despesa conferida no histórico")
-        let link = app.buttons["mvp.recovery.link"]
+        let link = app.buttons["mvp.recovery.reviewLink"]
         show(app, link)
         tap(link)
-        tap(app.buttons["Confirmar vínculo"])
+        let confirmLink = app.buttons["mvp.recovery.confirm"]
+        show(app, confirmLink)
+        tap(confirmLink)
         show(app, current)
-        XCTAssertEqual(current.value as? String, "R$ 827,00")
+        XCTAssertTrue(accessibleText(current).contains("R$ 827,00"))
 
         openRecovery(app)
         enterRecovery(app, amount: "25,00", time: "08:00:00")
@@ -289,17 +773,17 @@ final class MvpAccountIntegrationTests: XCTestCase {
         tap(checks)
         let remaining = app.descendants(matching: .any)["mvp.check.remainingDifference"]
         show(app, remaining)
-        XCTAssertEqual(remaining.value as? String, "mais R$ 20,00")
+        XCTAssertTrue(accessibleText(remaining).contains("+R$ 20,00"))
         openRecovery(app)
         enterRecovery(app, amount: "20,00", time: "08:10:00")
         typeRecoveryEvidence(app, "Outro comprovante identificado")
         confirmDistinctRecovery(app)
         show(app, remaining)
-        XCTAssertEqual(remaining.value as? String, "R$ 0,00")
+        XCTAssertTrue(accessibleText(remaining).contains("R$ 0,00"))
         let original = app.descendants(matching: .any)["mvp.check.originalDifference"]
         show(app, original)
-        XCTAssertEqual(original.value as? String, "mais R$ 45,00")
-        XCTAssertEqual(current.value as? String, "R$ 782,00")
+        XCTAssertTrue(accessibleText(original).contains("+R$ 45,00"))
+        XCTAssertTrue(accessibleText(current).contains("R$ 782,00"))
         XCTAssertTrue(app.staticTexts["Resolvida por lançamentos identificados"].exists)
 
         app.terminate()
@@ -310,98 +794,154 @@ final class MvpAccountIntegrationTests: XCTestCase {
         show(app, checks)
         tap(checks)
         show(app, remaining)
-        XCTAssertEqual(remaining.value as? String, "R$ 0,00")
+        XCTAssertTrue(accessibleText(remaining).contains("R$ 0,00"))
         try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription])
         attachScreen(app, named: "Conferência resolvida com Dynamic Type máximo")
     }
 
     @MainActor
-    func testI5SuspendsAndRecoversBaseCorrectionAcrossSessionsOverHTTPS() async throws {
+    func testApplicationLocalePreflightPortugueseBrazil() {
+        verifyApplicationLocalePreflight(language: "pt-BR", region: "pt_BR", emailLabel: "E-mail")
+    }
+
+    @MainActor
+    func testApplicationLocalePreflightEnglishUnitedStates() {
+        verifyApplicationLocalePreflight(language: "en", region: "en_US", emailLabel: "Email")
+    }
+
+    @MainActor
+    private func verifyApplicationLocalePreflight(language: String, region: String, emailLabel: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-staging", "-mvp-account"]
+        configureAppLocale(app, language: language, region: region)
+        app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:1"
+        app.launch()
+        XCTAssertTrue(app.textFields[emailLabel].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["authentication.submit"].exists)
+        attachScreen(app, named: "Pré-voo de locale \(language)_\(region)")
+        app.terminate()
+    }
+
+    @MainActor
+    func testI5RequiresIdentityAndConfirmsBaseChangesOverHTTPS() async throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_I5_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable I5 HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = launchI5()
+        signOutOfExistingIdentitySession(app)
+        let password = "fictional i5 password"
+        signIn(app, email: "i5-a@example.test", password: password)
+        let balance = app.staticTexts["mvp.account.balance"]
+        waitForLabel(balance, "R$ 827,00")
+
+        openBaseAction(app, "suspend_base")
+        let suspension = "Base em verificacao I5"
+        typeAudit(app, amount: nil, reason: suspension)
+        submitAuditPassword(app, "incorrect synthetic password")
+        let blocked = app.staticTexts["mvp.audit.error"]
+        show(app, blocked)
+        XCTAssertTrue(accessibleText(blocked).contains("Nenhuma alteração foi enviada"))
+        XCTAssertFalse(app.staticTexts["mvp.audit.receipt.id"].exists)
+        XCTAssertFalse(app.staticTexts["mvp.audit.pending"].exists)
+        attachScreen(app, named: "RF-039: senha incorreta e nenhum envio financeiro")
+        _ = try confirmAuditReceipt(app, action: "Suspender saldo e conferências",
+                                    reason: suspension, revision: "5", password: password)
+
+        openBaseAction(app, "correct_base")
+        let correction = "Base conferida I5"
+        typeAudit(app, amount: "910,00", reason: correction)
+        assertI4Amount(app, identifier: "mvp.audit.projectedBalance", amount: "R$ 837,00")
+        submitAuditPassword(app, password)
+        let pending = app.staticTexts["mvp.audit.pending"]
+        show(app, pending)
+        XCTAssertFalse(app.staticTexts["mvp.audit.receipt.id"].exists)
+        let interrupted = try await i5Status("replay")
+        XCTAssertEqual(interrupted, "interrupted")
+        var release = URLRequest(url: i5URL.appending(path: "__i5/release"))
+        release.httpMethod = "POST"
+        let (_, released) = try await URLSession.shared.data(for: release)
+        XCTAssertEqual((released as? HTTPURLResponse)?.statusCode, 204)
+        let recover = app.buttons["Recuperar envio"]
+        show(app, recover)
+        tap(recover)
+        _ = try readAuditReceipt(app, action: "Corrigir base inicial", reason: correction, revision: "6")
+        let recovered = try await i5Status("replay")
+        let attempts = try await i5Status("attempts")
+        XCTAssertEqual(recovered, "verified")
+        XCTAssertEqual(attempts, "1")
+        waitForLabel(balance, "R$ 837,00")
+        XCTAssertFalse(app.staticTexts["mvp.intent.pending"].exists)
+    }
+
+    @MainActor
+    func testI5RefinesDayOnlyMovementUsingAccountZoneOverHTTPS() throws {
         guard ProcessInfo.processInfo.environment["FINTECH_I5_HTTPS_TEST"] == "1" else {
             throw XCTSkip("Requires the disposable I5 HTTPS fixture.")
         }
         continueAfterFailure = false
         let app = launchI5()
         if app.buttons["Sair"].waitForExistence(timeout: 2) { tap(app.buttons["Sair"]) }
-        signIn(app, email: "i5-a@example.test", password: "fictional i5 password")
-        let balance = app.staticTexts["mvp.account.balance"]
-        waitForLabel(balance, "R$ 827,00")
-        let standardHeight = balance.frame.height
+        signIn(app, email: "i5-c@example.test", password: "fictional i5 password")
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 827,00")
 
-        openBaseAction(app, "suspend_base")
-        typeAudit(app, amount: nil, reason: "Base em verificacao I5")
-        let confirm = app.buttons["mvp.audit.confirm"]
-        show(app, confirm)
-        tap(confirm)
-        let suspended = app.staticTexts["mvp.base.suspended"]
-        show(app, suspended)
-        XCTAssertFalse(balance.exists)
-        openChecks(app)
-        let original = app.descendants(matching: .any)["mvp.check.originalDifference"]
-        show(app, original)
-        XCTAssertEqual(original.value as? String, "mais R$ 45,00")
-        XCTAssertTrue(app.staticTexts["Recálculo indisponível"].exists)
-        attachScreen(app, named: "I5: cifras suspensas e conferência original preservada")
-        tap(app.navigationBars.firstMatch.buttons.firstMatch)
+        openMovement(app, named: "Café depois do corte")
+        let movement = app.staticTexts["mvp.history.canonicalID"]
+        show(app, movement)
+        let movementID = try XCTUnwrap(UUID(uuidString: movement.label))
+        assertI4Amount(app, title: "Despesa", amount: "R$ 18,00")
+        XCTAssertTrue(app.staticTexts["Café depois do corte"].exists)
 
-        openBaseAction(app, "correct_base")
-        typeAudit(app, amount: "910,00", reason: "Base conferida I5")
-        let projected = app.descendants(matching: .any)["mvp.audit.projectedBalance"]
-        show(app, projected)
-        XCTAssertEqual(projected.value as? String, "R$ 837,00")
-        let difference = app.descendants(matching: .any)["mvp.audit.projectedDifference"]
-        show(app, difference)
-        XCTAssertEqual(difference.value as? String, "mais R$ 55,00")
-        show(app, confirm)
-        tap(confirm)
-        try await waitForI5Replay("interrupted")
-        app.terminate()
+        let refine = app.buttons["mvp.audit.refineOccurrence"]
+        show(app, refine)
+        tap(refine)
+        let time = app.textFields["mvp.audit.instantTime"]
+        show(app, time)
+        tap(time)
+        time.typeText("07:10:00")
+        let reason = "Horário conferido no extrato I5"
+        let reasonField = app.descendants(matching: .any).matching(identifier: "mvp.audit.reason").firstMatch
+        show(app, reasonField)
+        tap(reasonField)
+        reasonField.typeText(reason)
+        let preview = app.buttons["mvp.audit.preview"]
+        show(app, preview)
+        tap(preview)
 
-        app.launch()
-        let pending = app.staticTexts["mvp.intent.pending"]
-        show(app, pending)
-        XCTAssertFalse(balance.exists)
-        tap(app.buttons["Sair"])
-        let attempts = try await i5Status("attempts")
-        signIn(app, email: "i5-b@example.test", password: "fictional i5 password")
-        XCTAssertTrue(app.buttons["Abrir conta pessoal em reais"].waitForExistence(timeout: 10))
-        XCTAssertFalse(pending.exists)
-        XCTAssertFalse(balance.exists)
-        let attemptsAfterSwitch = try await i5Status("attempts")
-        XCTAssertEqual(attemptsAfterSwitch, attempts)
-        tap(app.buttons["Sair"])
+        let previewHierarchy = XCTAttachment(string: app.debugDescription)
+        previewHierarchy.name = "RF-041 preview raw values and accessibility hierarchy"
+        previewHierarchy.lifetime = .keepAlways
+        add(previewHierarchy)
+        assertI4Amount(app, identifier: "mvp.audit.projectedBalance", amount: "R$ 827,00")
+        let localInstant = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "07:10:00")).firstMatch
+        show(app, localInstant)
+        show(app, app.staticTexts["UTC−03:00"])
+        show(app, app.staticTexts["Motivo: \(reason)"])
 
-        var release = URLRequest(url: i5URL.appending(path: "__i5/release"))
-        release.httpMethod = "POST"
-        let (_, response) = try await URLSession.shared.data(for: release)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
-        app.terminate()
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
-        signIn(app, email: "i5-a@example.test", password: "fictional i5 password")
-        try await waitForI5Replay("verified")
-        waitForLabel(balance, "R$ 837,00")
-        XCTAssertGreaterThan(balance.frame.height, standardHeight)
-        XCTAssertFalse(pending.exists)
-        openChecks(app)
-        show(app, original)
-        XCTAssertEqual(original.value as? String, "mais R$ 45,00")
-        let residual = app.descendants(matching: .any)["mvp.check.remainingDifference"]
-        show(app, residual)
-        XCTAssertEqual(residual.value as? String, "mais R$ 55,00")
-        try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription])
-        attachScreen(app, named: "I5 S10: diferença original de R$ 45 e resíduo de R$ 55")
-        tap(app.navigationBars.firstMatch.buttons.firstMatch)
+        let receiptID = try confirmAuditReceipt(
+            app, action: "Informar horário do lançamento", reason: reason, revision: "5"
+        )
+        XCTAssertNotEqual(receiptID, movementID)
+        assertI4Version(app, title: "Hora registrada", amount: "R$ 18,00", reason: reason)
+        show(app, app.staticTexts["Dia 2026-11-18, sem hora informada"])
+        let displayedMovement = app.staticTexts["mvp.history.canonicalID"]
+        show(app, displayedMovement)
+        XCTAssertEqual(try XCTUnwrap(UUID(uuidString: displayedMovement.label)), movementID)
+        let recordedTime = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "7:10:00")).firstMatch
+        show(app, recordedTime)
+        XCTAssertTrue(app.staticTexts["Café depois do corte"].exists)
+        let historyEvidence = XCTAttachment(string: app.debugDescription)
+        historyEvidence.name = "RF-041 original movement and temporal version hierarchy"
+        historyEvidence.lifetime = .keepAlways
+        add(historyEvidence)
 
-        let versions = app.buttons["mvp.base.versions"]
-        show(app, versions)
-        tap(versions)
-        for action in ["correct_base", "suspend_base", "original"] {
-            let header = app.descendants(matching: .any)
-                .matching(identifier: "mvp.base.version.\(action)").firstMatch
-            show(app, header)
-        }
-        try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription])
+        selectI4Tab(app, "home")
+        assertI4Amount(app, identifier: "mvp.account.balance", amount: "R$ 827,00")
+        selectI4Tab(app, "review")
+        assertI4Amount(app, identifier: "mvp.check.originalDifference", amount: "+R$ 45,00")
+        assertI4Amount(app, identifier: "mvp.check.remainingDifference", amount: "+R$ 27,00")
+        attachScreen(app, named: "RF-041: mesmo movimento refinado para 07:10 UTC−03:00")
     }
 
     @MainActor
@@ -433,6 +973,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         let confirm = app.buttons["Confirmar conferência"]
         show(app, confirm)
         tap(confirm)
+        tap(app.buttons["mvp.check.done"])
         waitForLabel(balance, "R$ 845,00")
         tap(app.buttons["Sair"])
 
@@ -445,7 +986,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         confirmDistinctRecovery(app)
         let residual = app.descendants(matching: .any)["mvp.check.remainingDifference"]
         show(app, residual)
-        XCTAssertEqual(residual.value as? String, "mais R$ 20,00")
+        XCTAssertTrue(accessibleText(residual).contains("+R$ 20,00"))
         attachScreen(app, named: "I5: recuperação retroativa no fluxo existente")
     }
 
@@ -458,47 +999,42 @@ final class MvpAccountIntegrationTests: XCTestCase {
         let app = launchI5(maximumDynamicType: true)
         if app.buttons["Sair"].waitForExistence(timeout: 2) { tap(app.buttons["Sair"]) }
         signIn(app, email: "i5-a@example.test", password: "fictional i5 password")
-        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 837,00")
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 827,00")
         let versions = app.buttons["mvp.base.versions"]
         show(app, versions)
         tap(versions)
 
-        let corrected = app.descendants(matching: .any)["mvp.base.version.amount.correct_base"]
-        show(app, corrected)
-        XCTAssertEqual(corrected.value as? String, "R$ 910,00")
-        attachScreen(app, named: "I5: base corrigida em Dynamic Type máximo")
-
-        let suspension = app.staticTexts["mvp.base.version.suspend_base"]
-        show(app, suspension)
         let original = app.descendants(matching: .any)["mvp.base.version.amount.original"]
         show(app, original)
-        XCTAssertEqual(original.value as? String, "R$ 900,00")
-        attachScreen(app, named: "I5: base original em Dynamic Type máximo")
+        XCTAssertTrue(accessibleText(original).contains("R$ 900,00"))
+        XCTAssertFalse(app.descendants(matching: .any)["mvp.base.version.correct_base"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["mvp.base.version.suspend_base"].exists)
+        attachScreen(app, named: "I5: base original em Dynamic Type máximo; correções bloqueadas")
         try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription])
     }
 
 #if compiler(>=6.4)
     @MainActor
-    func testI5VoiceOverReadsCorrectedBalanceAndOriginalDifference() throws {
+    func testI5VoiceOverReadsOriginalBalanceAndDifferenceWhileBaseChangesAreBlocked() throws {
         guard ProcessInfo.processInfo.environment["FINTECH_I5_VOICEOVER_TEST"] == "1", #available(iOS 27.0, *) else {
-            throw XCTSkip("Requires iOS 27 and the completed I5 HTTPS fixture.")
+            throw XCTSkip("Requires iOS 27 and the disposable I5 HTTPS fixture.")
         }
         continueAfterFailure = false
         let app = launchI5()
         if !app.buttons["Sair"].waitForExistence(timeout: 2) {
             signIn(app, email: "i5-a@example.test", password: "fictional i5 password")
         }
-        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 837,00")
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 827,00")
         openChecks(app)
         XCTAssertTrue(app.descendants(matching: .any)["mvp.check.currentBalance"].waitForExistence(timeout: 10))
         let voiceOver = XCUIDevice.shared.voiceOverService
         try voiceOver.enable()
         defer { try? voiceOver.disable() }
         var expected = [
-            ["Saldo calculado atual", "837"],
+            ["Saldo calculado atual", "827"],
             ["Data e hora da conferência"],
             ["Divergência original", "mais", "45"],
-            ["Divergência restante no corte", "mais", "55"],
+            ["Divergência restante no corte", "mais", "45"],
         ]
         var spoken: [String] = []
         for _ in 0..<40 {
@@ -520,10 +1056,15 @@ final class MvpAccountIntegrationTests: XCTestCase {
     private var i5URL: URL { URL(string: "https://localhost:55465")! }
 
     @MainActor
-    private func launchI5(maximumDynamicType: Bool = false) -> XCUIApplication {
+    private func launchI5(
+        maximumDynamicType: Bool = false,
+        language: String = "pt-BR",
+        region: String = "pt_BR"
+    ) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account"]
+        app.launchArguments = ["-staging", "-mvp-account", "-identity-v1"]
+        configureAppLocale(app, language: language, region: region)
         if maximumDynamicType {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
@@ -544,12 +1085,686 @@ final class MvpAccountIntegrationTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func waitForI5Replay(_ expected: String) async throws {
-        for _ in 0..<40 {
-            if try await i5Status("replay") == expected { return }
+    @MainActor
+    func testV44ProtectedCorrectionLookupAfterRelaunchAndHolderSwitch() async throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_I4_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable I4 HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = launchI4()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        let balance = app.staticTexts["mvp.account.balance"]
+        waitForLabel(balance, "R$ 782,00")
+        openMovement(app, named: "Padaria I4")
+        let correction = app.buttons["mvp.audit.correct"]
+        show(app, correction)
+        tap(correction)
+        typeAudit(app, amount: "24,00", reason: "Valor do comprovante")
+        submitAuditPassword(app, "fictional i4 password")
+
+        let origin = try XCTUnwrap(URL(string: "https://localhost:55456"))
+        let statusURL = origin.appending(path: "__i4/replay")
+        func status() async throws -> String {
+            let (bytes, _) = try await URLSession.shared.data(from: statusURL)
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        var interrupted = false
+        for _ in 0..<30 {
+            if try await status() == "interrupted" {
+                interrupted = true
+                break
+            }
             try await Task.sleep(for: .milliseconds(250))
         }
-        XCTFail("Expected fixture state \(expected)")
+        XCTAssertTrue(interrupted)
+        app.terminate()
+        app.launch()
+
+        let pending = app.staticTexts["mvp.intent.pending"]
+        show(app, pending)
+        let beforeSwitch = try await status()
+        XCTAssertEqual(beforeSwitch, "interrupted")
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-b@example.test", password: "fictional i4 password")
+        waitForLabel(balance, "R$ 782,00")
+        XCTAssertFalse(pending.exists)
+        let afterSwitch = try await status()
+        XCTAssertEqual(afterSwitch, "interrupted")
+
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        show(app, pending)
+        var release = URLRequest(url: origin.appending(path: "__i4/release"))
+        release.httpMethod = "POST"
+        let (_, releaseResponse) = try await URLSession.shared.data(for: release)
+        XCTAssertEqual((releaseResponse as? HTTPURLResponse)?.statusCode, 204)
+        tap(app.buttons["mvp.intent.retry"])
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 10))
+        let recovered = try await status()
+        XCTAssertEqual(recovered, "verified")
+        let receiptID = app.staticTexts["mvp.intent.receiptID"]
+        show(app, receiptID)
+        let rawID = receiptID.label.components(separatedBy: ",").last?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertNotNil(rawID.flatMap(UUID.init(uuidString:)))
+        attachScreen(app, named: "V4.4 · Recibo original recuperado")
+        let acknowledged = app.buttons["mvp.intent.acknowledge"]
+        show(app, acknowledged)
+        tap(acknowledged)
+        XCTAssertTrue(acknowledged.waitForNonExistence(timeout: 10))
+        app.swipeDown()
+        app.swipeDown()
+        waitForLabel(balance, "R$ 783,00")
+    }
+
+    @MainActor
+    func testV44BPrepareIntentForJointLocalLoss() async throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = launchI4()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+
+        let initial = try await v44BState(holder: "a")
+        XCTAssertEqual(initial["balanceMinor"] as? String, "78200")
+        let balance = app.staticTexts["mvp.account.balance"]
+        waitForLabel(balance, "R$ 782,00")
+        register(app, amountDigits: "100", description: "Reserva recuperável V4.4B", expectsReceipt: false)
+
+        let pending = app.staticTexts["mvp.intent.pending"]
+        show(app, pending)
+        let state = try await waitForV44BState(holder: "a") { state in
+            let rows = state["intentRows"] as? [[String: Any]] ?? []
+            return rows.contains { $0["status"] as? String == "reserved" }
+        }
+        let intent = try v44BIntent(in: state, description: "Reserva recuperável V4.4B")
+        let terms = try XCTUnwrap(intent["terms"] as? [String: Any])
+        let fixture = try v44BFixture(in: state)
+        XCTAssertEqual(state["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(state["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(intent["holder"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(intent["targetId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(terms["amountMinor"] as? String, "100")
+        XCTAssertEqual(terms["description"] as? String, "Reserva recuperável V4.4B")
+        XCTAssertEqual(terms["expectedRevision"] as? String, initial["revision"] as? String)
+        XCTAssertEqual(fixture["scenario"] as? String, "reserve-loss")
+        XCTAssertEqual(fixture["capturedIntentKey"] as? String, intent["intentKey"] as? String)
+        XCTAssertEqual(fixture["reserveAttempts"] as? Int, 1)
+        XCTAssertEqual(fixture["writeAttempts"] as? Int, 0)
+        XCTAssertEqual(intent["receiptCount"] as? Int, 0)
+        XCTAssertEqual(intent["movementCount"] as? Int, 0)
+        XCTAssertEqual(state["balanceMinor"] as? String, initial["balanceMinor"] as? String)
+        XCTAssertEqual(state["revision"] as? String, initial["revision"] as? String)
+        app.terminate()
+    }
+
+    @MainActor
+    func testV44BRecoverJointLocalLossReplayAndIsolation() async throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = launchI4()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+
+        let initial = try await v44BState(holder: "a")
+        let balance = app.staticTexts["mvp.account.balance"]
+        waitForLabel(balance, "R$ 782,00")
+        let pending = app.staticTexts["mvp.intent.pending"]
+        show(app, pending)
+        let recovered = try await waitForV44BState(holder: "a") { state in
+            let fixture = state["fixture"] as? [String: Any]
+            return fixture?["receiptLookupMatched"] as? Bool == true
+        }
+        let original = try v44BIntent(in: recovered, description: "Reserva recuperável V4.4B")
+        let originalKey = try XCTUnwrap(original["intentKey"] as? String)
+        XCTAssertEqual(original["status"] as? String, "reserved")
+        XCTAssertEqual(original["receiptCount"] as? Int, 0)
+        XCTAssertEqual(original["movementCount"] as? Int, 0)
+
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-b@example.test", password: "fictional i4 password")
+        waitForLabel(balance, "R$ 782,00")
+        XCTAssertTrue(app.buttons["Registrar movimentação"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 10))
+        let holderB = try await v44BState(holder: "b")
+        XCTAssertNotEqual(holderB["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertTrue((holderB["pendingIntentKeys"] as? [String] ?? []).isEmpty)
+        XCTAssertTrue((holderB["intentRows"] as? [[String: Any]] ?? []).isEmpty)
+
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        show(app, pending)
+        app.terminate()
+        app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55457"
+        app.launch()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        waitForLabel(balance, "R$ 782,00")
+        XCTAssertTrue(app.buttons["Registrar movimentação"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 10))
+        let isolatedEnvironment = try await v44BState(holder: "a", port: 55457)
+        XCTAssertEqual(isolatedEnvironment["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(isolatedEnvironment["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertNotEqual(try XCTUnwrap(isolatedEnvironment["environment"] as? String),
+                          try XCTUnwrap(initial["environment"] as? String))
+        XCTAssertTrue(try XCTUnwrap(isolatedEnvironment["pendingIntentKeys"] as? [String]).isEmpty)
+        XCTAssertTrue(try XCTUnwrap(isolatedEnvironment["intentRows"] as? [[String: Any]]).isEmpty)
+        let beforeReplay = try await v44BState(holder: "a")
+        XCTAssertTrue(try XCTUnwrap(beforeReplay["pendingIntentKeys"] as? [String]).contains(originalKey))
+        XCTAssertEqual(try v44BFixture(in: beforeReplay)["writeAttempts"] as? Int, 0)
+
+        app.terminate()
+        app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55456"
+        app.launch()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        waitForLabel(balance, "R$ 782,00")
+        show(app, pending)
+
+        let resubmit = app.buttons["mvp.intent.resubmit"]
+        show(app, resubmit)
+        tap(resubmit)
+        let acknowledgement = app.buttons["mvp.intent.acknowledge"]
+        show(app, acknowledgement)
+        let finalState = try await waitForV44BState(holder: "a") { state in
+            guard let intent = try? self.v44BIntent(in: state, description: "Reserva recuperável V4.4B") else {
+                return false
+            }
+            return intent["status"] as? String == "committed" &&
+                intent["receiptCount"] as? Int == 1 &&
+                intent["movementCount"] as? Int == 1
+        }
+        let committed = try v44BIntent(in: finalState, description: "Reserva recuperável V4.4B")
+        let receipt = try XCTUnwrap(committed["receipt"] as? [String: Any])
+        let fixture = try v44BFixture(in: finalState)
+        XCTAssertEqual(finalState["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(finalState["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(receipt["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(receipt["amountMinor"] as? String, "100")
+        XCTAssertEqual(receipt["description"] as? String, "Reserva recuperável V4.4B")
+        XCTAssertEqual(fixture["capturedIntentKey"] as? String, originalKey)
+        XCTAssertEqual(fixture["sameKeyAndTerms"] as? Bool, true)
+        XCTAssertEqual(fixture["sameReservationWindow"] as? Bool, true)
+        XCTAssertEqual(fixture["reserveAttempts"] as? Int, 2)
+        XCTAssertEqual(fixture["writeAttempts"] as? Int, 1)
+        XCTAssertGreaterThan(fixture["receiptLookupCount"] as? Int ?? 0, 0)
+        XCTAssertEqual(fixture["receiptLookupMatched"] as? Bool, true)
+        XCTAssertEqual(finalState["balanceMinor"] as? String, "78100")
+        XCTAssertEqual(finalState["revision"] as? String, String(try v44BRevision(initial) + 1))
+
+        let receiptID = try v44BUIReceiptID(app)
+        XCTAssertEqual(
+            UUID(uuidString: receiptID)?.uuidString,
+            UUID(uuidString: try XCTUnwrap(receipt["id"] as? String))?.uuidString
+        )
+        attachScreen(app, named: "V4.4B · reserva recuperada, replay explícito e recibo único")
+        app.swipeDown(velocity: .fast)
+        waitForLabel(balance, "R$ 781,00")
+        show(app, acknowledgement)
+        tap(acknowledgement)
+        XCTAssertTrue(acknowledgement.waitForNonExistence(timeout: 10))
+        let acknowledged = try await waitForV44BState(holder: "a") { state in
+            guard let intent = try? self.v44BIntent(in: state, description: "Reserva recuperável V4.4B") else {
+                return false
+            }
+            return intent["acknowledgedAt"] is String
+        }
+        XCTAssertEqual(
+            try v44BIntent(in: acknowledged, description: "Reserva recuperável V4.4B")["status"] as? String,
+            "committed"
+        )
+    }
+
+    @MainActor
+    func testS06AdoptsLegacyAccountAndRecoversReceiptAfterRelaunch() throws {
+        guard ProcessInfo.processInfo.environment["LENVER_S06_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable S06 HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-staging", "-mvp-account", "-s06-ui-fixture"]
+        configureAppLocale(app, language: "pt", region: "pt_BR")
+        app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55469"
+        app.launch()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "s06@example.test", password: "fictional s06 password")
+        tap(app.buttons["Conta legada S06"])
+        XCTAssertTrue(app.staticTexts["Saldo indisponível. Esta conta ainda não tem uma base confirmada."]
+            .waitForExistence(timeout: 15))
+        tap(app.buttons["Definir base para esta conta"])
+        let amount = app.textFields["mvp.account.openingAmount"]
+        show(app, amount)
+        tap(amount)
+        amount.typeText("845")
+        let review = app.buttons["Revisar adoção"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        XCTAssertTrue(review.isEnabled, "A revisão deve estar habilitada após informar o saldo")
+        tap(review)
+        let previewBase = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "845,00")).firstMatch
+        XCTAssertTrue(previewBase.waitForExistence(timeout: 10), "A prévia deve exibir a base de R$ 845,00")
+        let confirm = app.buttons["Confirmar adoção"]
+        show(app, confirm)
+        tap(confirm)
+        show(app, app.staticTexts["mvp.intent.pending"])
+        app.terminate()
+        app.launch()
+        let acknowledgement = app.buttons["mvp.intent.acknowledge"]
+        show(app, acknowledgement, swipeLimit: 8)
+        let identifier = app.staticTexts["mvp.intent.receiptID"]
+        show(app, identifier)
+        let rawID = identifier.label.components(separatedBy: ",").last?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertNotNil(rawID.flatMap(UUID.init(uuidString:)))
+        attachScreen(app, named: "S06 · recibo recuperado após reabrir o app")
+        tap(acknowledgement)
+        XCTAssertTrue(acknowledgement.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["Início"].waitForExistence(timeout: 15))
+        let balance = app.staticTexts["mvp.account.balance"]
+        let homeForm = app.collectionViews.firstMatch
+        for _ in 0..<8 {
+            if balance.exists && balance.isHittable { break }
+            homeForm.swipeDown()
+        }
+        waitForLabel(balance, "R$ 827,00")
+        XCTAssertTrue(balance.isHittable, "O saldo precisa estar visível na tela Início")
+        attachScreen(app, named: "S06 · saldo de R$ 827,00")
+    }
+
+    @MainActor
+    func testS06PostAdoptionFixturePresentsAcknowledgedBalance() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["LENVER_S06_HTTPS_TEST"] == "1",
+              environment["LENVER_S06_POST_ADOPTION_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable post-adoption S06 fixture.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-staging", "-mvp-account", "-s06-ui-fixture"]
+        configureAppLocale(app, language: "pt", region: "pt_BR")
+        app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55469"
+        app.launch()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "s06@example.test", password: "fictional s06 password")
+
+        XCTAssertTrue(app.navigationBars["Início"].waitForExistence(timeout: 15))
+        let balance = app.staticTexts["mvp.account.balance"]
+        XCTAssertTrue(balance.waitForExistence(timeout: 15))
+        XCTAssertTrue(balance.isHittable, "O saldo precisa estar visível na tela Início")
+        XCTAssertEqual(normalizedLabel(balance.label), "R$ 827,00")
+        attachScreen(app, named: "S06 · saldo R$ 827,00 após recibo reconhecido")
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "S06 · hierarquia do saldo pós-adoção"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+    }
+
+    @MainActor
+    func testV44BCanonicalReceiptRecoversWithoutDuplicateEffect() async throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let auditProtectedSurfaces = ProcessInfo.processInfo.environment["FINTECH_V44B_ACCESSIBILITY_TEST"] == "1"
+        let app = launchI4(maximumDynamicType: auditProtectedSurfaces)
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+
+        let initial = try await v44BState(holder: "a")
+        let balance = app.staticTexts["mvp.account.balance"]
+        waitForLabel(balance, "R$ 782,00")
+        register(app, amountDigits: "1234", description: "Resposta perdida V4.4B", expectsReceipt: false)
+        let committed = try await waitForV44BState(holder: "a") { state in
+            guard let intent = try? self.v44BIntent(in: state, description: "Resposta perdida V4.4B") else {
+                return false
+            }
+            return intent["status"] as? String == "committed" &&
+                intent["receiptCount"] as? Int == 1 &&
+                intent["movementCount"] as? Int == 1
+        }
+        let committedIntent = try v44BIntent(in: committed, description: "Resposta perdida V4.4B")
+        XCTAssertEqual(committed["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(committed["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(committedIntent["status"] as? String, "committed")
+        XCTAssertEqual(committedIntent["receiptCount"] as? Int, 1)
+        XCTAssertEqual(committedIntent["movementCount"] as? Int, 1)
+        if auditProtectedSurfaces {
+            let registration = app.navigationBars["Registrar movimentação"]
+            let returnedHome = registration.waitForNonExistence(timeout: 40)
+            if !returnedHome { attachScreen(app, named: "Registro ainda aberto após perda de resposta em AX5") }
+            XCTAssertTrue(returnedHome)
+            show(app, app.buttons["mvp.intent.retry"], swipeLimit: 12)
+            XCTAssertTrue(app.staticTexts["mvp.intent.pending"].exists)
+            attachScreen(app, named: "Envio protegido pendente em AX5")
+            continueAfterFailure = true
+            try auditV23Accessibility(app)
+            continueAfterFailure = false
+        } else {
+            show(app, app.staticTexts["mvp.intent.pending"])
+        }
+
+        app.terminate()
+        app.launch()
+        let acknowledgement = app.buttons["mvp.intent.acknowledge"]
+        show(app, acknowledgement, swipeLimit: auditProtectedSurfaces ? 12 : 4)
+        let recovered = try await waitForV44BState(holder: "a") { state in
+            (state["fixture"] as? [String: Any])?["receiptLookupMatched"] as? Bool == true
+        }
+        let intent = try v44BIntent(in: recovered, description: "Resposta perdida V4.4B")
+        let receipt = try XCTUnwrap(intent["receipt"] as? [String: Any])
+        let fixture = try v44BFixture(in: recovered)
+        XCTAssertEqual(recovered["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(recovered["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(intent["status"] as? String, "committed")
+        XCTAssertEqual(intent["receiptCount"] as? Int, 1)
+        XCTAssertEqual(intent["movementCount"] as? Int, 1)
+        XCTAssertEqual(receipt["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(receipt["amountMinor"] as? String, "1234")
+        XCTAssertEqual(receipt["description"] as? String, "Resposta perdida V4.4B")
+        XCTAssertGreaterThan(fixture["receiptLookupCount"] as? Int ?? 0, 0)
+        XCTAssertEqual(fixture["receiptLookupMatched"] as? Bool, true)
+        XCTAssertEqual(fixture["writeAttempts"] as? Int, 1)
+        XCTAssertEqual(recovered["balanceMinor"] as? String, "76966")
+        XCTAssertEqual(recovered["revision"] as? String, String(try v44BRevision(initial) + 1))
+        let receiptID = try v44BUIReceiptID(app)
+        XCTAssertEqual(
+            UUID(uuidString: receiptID)?.uuidString,
+            UUID(uuidString: try XCTUnwrap(receipt["id"] as? String))?.uuidString
+        )
+        attachScreen(app, named: "V4.4B · recibo canônico recuperado sem efeito duplicado")
+        if auditProtectedSurfaces {
+            attachScreen(app, named: "Recibo protegido recuperado em AX5")
+            continueAfterFailure = true
+            try auditV23Accessibility(app)
+            continueAfterFailure = false
+        }
+        if auditProtectedSurfaces {
+            for _ in 0..<12 {
+                if balance.isHittable { break }
+                app.swipeDown()
+            }
+            XCTAssertTrue(balance.exists && balance.isHittable)
+        } else {
+            show(app, balance)
+        }
+        waitForLabel(balance, "R$ 769,66")
+        show(app, acknowledgement, swipeLimit: auditProtectedSurfaces ? 12 : 4)
+        tap(acknowledgement)
+        XCTAssertTrue(acknowledgement.waitForNonExistence(timeout: 10))
+        let finalState = try await waitForV44BState(holder: "a") { state in
+            guard let intent = try? self.v44BIntent(in: state, description: "Resposta perdida V4.4B") else {
+                return false
+            }
+            return intent["acknowledgedAt"] is String
+        }
+        XCTAssertEqual(
+            try v44BIntent(in: finalState, description: "Resposta perdida V4.4B")["receiptCount"] as? Int,
+            1
+        )
+    }
+
+    @MainActor
+    func testV44BHomeDynamicTypeAuditAtAX5() throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = launchI4(maximumDynamicType: true)
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 782,00")
+        XCTAssertTrue(app.navigationBars["Início"].exists)
+        try auditV23Accessibility(app)
+    }
+
+    @MainActor
+    func testV44BMovementDetailDynamicTypeAuditAtAX5() throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = launchI4(maximumDynamicType: true)
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        openMovement(app, named: "Padaria I4")
+        XCTAssertTrue(app.navigationBars["Lançamento"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["mvp.history.canonicalID"].waitForExistence(timeout: 10))
+        let originalVersion = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Registro original")
+        ).firstMatch
+        show(app, originalVersion, swipeLimit: 12)
+        XCTAssertTrue(originalVersion.isHittable, "Registro original precisa estar visível em AX5")
+        try auditV23Accessibility(app)
+    }
+
+    @MainActor
+    func testV44BClosesWithoutEffectAndRejectsLateWrite() async throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = launchI4()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        let initial = try await v44BState(holder: "a")
+        let balance = app.staticTexts["mvp.account.balance"]
+        waitForLabel(balance, "R$ 782,00")
+        register(app, amountDigits: "100", description: "Sem efeito V4.4B", expectsReceipt: false)
+
+        let pending = app.staticTexts["mvp.intent.pending"]
+        show(app, pending)
+        let reserved = try await waitForV44BState(holder: "a") { state in
+            guard let intent = try? self.v44BIntent(in: state, description: "Sem efeito V4.4B") else {
+                return false
+            }
+            return intent["status"] as? String == "reserved"
+        }
+        let reservedIntent = try v44BIntent(in: reserved, description: "Sem efeito V4.4B")
+        XCTAssertEqual(reserved["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(reserved["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(reservedIntent["holder"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(reservedIntent["targetId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(reservedIntent["receiptCount"] as? Int, 0)
+        XCTAssertEqual(reservedIntent["movementCount"] as? Int, 0)
+        closeV44BPending(app)
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 15))
+
+        let closed = try await waitForV44BState(holder: "a") { state in
+            guard let intent = try? self.v44BIntent(in: state, description: "Sem efeito V4.4B") else {
+                return false
+            }
+            return intent["status"] as? String == "closed_no_effect" &&
+                intent["acknowledgedAt"] is String
+        }
+        let closedIntent = try v44BIntent(in: closed, description: "Sem efeito V4.4B")
+        XCTAssertEqual(closed["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(closed["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(closedIntent["holder"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(closedIntent["targetId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(closedIntent["receiptCount"] as? Int, 0)
+        XCTAssertEqual(closedIntent["movementCount"] as? Int, 0)
+        XCTAssertEqual(closed["balanceMinor"] as? String, initial["balanceMinor"] as? String)
+        XCTAssertEqual(closed["revision"] as? String, initial["revision"] as? String)
+        XCTAssertEqual(try v44BFixture(in: closed)["closeStatus"] as? String, "closed_no_effect")
+
+        var lateWrite = URLRequest(url: try XCTUnwrap(URL(string: "https://localhost:55456/__i4/v44b/late-write")))
+        lateWrite.httpMethod = "POST"
+        let (data, response) = try await URLSession.shared.data(for: lateWrite)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let lateResult = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(lateResult["status"] as? Int, 409)
+        XCTAssertEqual((lateResult["payload"] as? [String: Any])?["code"] as? String, "INTENT_CLOSED_NO_EFFECT")
+
+        let afterLateWrite = try await v44BState(holder: "a")
+        let stillClosed = try v44BIntent(in: afterLateWrite, description: "Sem efeito V4.4B")
+        XCTAssertEqual(afterLateWrite["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(afterLateWrite["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(stillClosed["status"] as? String, "closed_no_effect")
+        XCTAssertEqual(stillClosed["receiptCount"] as? Int, 0)
+        XCTAssertEqual(stillClosed["movementCount"] as? Int, 0)
+        XCTAssertEqual(afterLateWrite["balanceMinor"] as? String, initial["balanceMinor"] as? String)
+        XCTAssertEqual(afterLateWrite["revision"] as? String, initial["revision"] as? String)
+        XCTAssertEqual(try v44BFixture(in: afterLateWrite)["lateWriteStatus"] as? Int, 409)
+    }
+
+    @MainActor
+    func testV44BStaleRevisionRequiresClosureAndNewConfirmation() async throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
+        }
+        continueAfterFailure = false
+        let app = launchI4()
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        let initial = try await v44BState(holder: "a")
+        let balance = app.staticTexts["mvp.account.balance"]
+        waitForLabel(balance, "R$ 782,00")
+        register(app, amountDigits: "1234", description: "Revisão obsoleta V4.4B", expectsReceipt: false)
+
+        let pending = app.staticTexts["mvp.intent.pending"]
+        show(app, pending)
+        XCTAssertTrue(pending.label.contains("A conta mudou"))
+        let conflict = try await waitForV44BState(holder: "a") { state in
+            (state["fixture"] as? [String: Any])?["originalWriteStatus"] as? Int == 409
+        }
+        let oldIntent = try v44BIntent(in: conflict, description: "Revisão obsoleta V4.4B")
+        let conflictFixture = try v44BFixture(in: conflict)
+        XCTAssertEqual(oldIntent["status"] as? String, "reserved")
+        XCTAssertEqual(oldIntent["holder"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(oldIntent["targetId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(oldIntent["receiptCount"] as? Int, 0)
+        XCTAssertEqual(oldIntent["movementCount"] as? Int, 0)
+        XCTAssertEqual(conflict["balanceMinor"] as? String, "78150")
+        XCTAssertEqual(conflict["revision"] as? String, String(try v44BRevision(initial) + 1))
+        let concurrent = try XCTUnwrap(conflictFixture["concurrentReceipt"] as? [String: Any])
+        XCTAssertEqual(concurrent["amountMinor"] as? String, "50")
+        XCTAssertEqual(concurrent["description"] as? String, "Concorrência V4.4B")
+
+        closeV44BPending(app)
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 15))
+        let closed = try await waitForV44BState(holder: "a") { state in
+            guard let intent = try? self.v44BIntent(in: state, description: "Revisão obsoleta V4.4B") else {
+                return false
+            }
+            return intent["status"] as? String == "closed_no_effect"
+        }
+        app.swipeDown(velocity: .fast)
+        register(app, amountDigits: "1234", description: "Nova confirmação V4.4B")
+        waitForLabel(balance, "R$ 769,16")
+        let acknowledgement = app.buttons["mvp.intent.acknowledge"]
+        show(app, acknowledgement)
+        let expectedRevision = try v44BRevision(initial) + 2
+        let finalState = try await waitForV44BState(holder: "a") { state in
+            (state["revision"] as? String) == String(expectedRevision)
+        }
+        let old = try v44BIntent(in: finalState, description: "Revisão obsoleta V4.4B")
+        let concurrentRow = try v44BIntent(in: finalState, description: "Concorrência V4.4B")
+        let confirmed = try v44BIntent(in: finalState, description: "Nova confirmação V4.4B")
+        let oldTerms = try XCTUnwrap(old["terms"] as? [String: Any])
+        let confirmedTerms = try XCTUnwrap(confirmed["terms"] as? [String: Any])
+        let receipt = try XCTUnwrap(confirmed["receipt"] as? [String: Any])
+        XCTAssertEqual(old["status"] as? String, "closed_no_effect")
+        XCTAssertEqual(old["holder"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(old["targetId"] as? String, initial["accountId"] as? String)
+        XCTAssertNotEqual(old["intentKey"] as? String, confirmed["intentKey"] as? String)
+        XCTAssertEqual(oldTerms["expectedRevision"] as? String, initial["revision"] as? String)
+        XCTAssertEqual(old["receiptCount"] as? Int, 0)
+        XCTAssertEqual(old["movementCount"] as? Int, 0)
+        XCTAssertEqual(concurrentRow["status"] as? String, "committed")
+        XCTAssertEqual(concurrentRow["receiptCount"] as? Int, 1)
+        XCTAssertEqual(concurrentRow["movementCount"] as? Int, 1)
+        XCTAssertEqual(confirmed["status"] as? String, "committed")
+        XCTAssertEqual(confirmed["receiptCount"] as? Int, 1)
+        XCTAssertEqual(confirmed["movementCount"] as? Int, 1)
+        XCTAssertEqual(confirmedTerms["amountMinor"] as? String, "1234")
+        XCTAssertEqual(confirmedTerms["expectedRevision"] as? String, String(try v44BRevision(initial) + 1))
+        XCTAssertEqual(receipt["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(receipt["amountMinor"] as? String, "1234")
+        XCTAssertEqual(receipt["description"] as? String, "Nova confirmação V4.4B")
+        XCTAssertEqual(finalState["principalId"] as? String, initial["principalId"] as? String)
+        XCTAssertEqual(finalState["accountId"] as? String, initial["accountId"] as? String)
+        XCTAssertEqual(finalState["balanceMinor"] as? String, "76916")
+        let receiptID = try v44BUIReceiptID(app)
+        XCTAssertEqual(
+            UUID(uuidString: receiptID)?.uuidString,
+            UUID(uuidString: try XCTUnwrap(receipt["id"] as? String))?.uuidString
+        )
+        tap(acknowledgement)
+        XCTAssertTrue(acknowledgement.waitForNonExistence(timeout: 10))
+        let acknowledged = try await waitForV44BState(holder: "a") { state in
+            guard let intent = try? self.v44BIntent(in: state, description: "Nova confirmação V4.4B") else {
+                return false
+            }
+            return intent["acknowledgedAt"] is String
+        }
+        XCTAssertEqual(
+            try v44BIntent(in: acknowledged, description: "Nova confirmação V4.4B")["status"] as? String,
+            "committed"
+        )
+        XCTAssertEqual(
+            try v44BIntent(in: closed, description: "Revisão obsoleta V4.4B")["status"] as? String,
+            "closed_no_effect"
+        )
+    }
+
+    @MainActor
+    private func v44BState(holder: String, port: Int = 55456) async throws -> [String: Any] {
+        let url = try XCTUnwrap(URL(string: "https://localhost:\(port)/__i4/v44b/state?holder=\(holder)"))
+        let (data, response) = try await URLSession.shared.data(from: url)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @MainActor
+    private func waitForV44BState(
+        holder: String,
+        matching predicate: ([String: Any]) -> Bool
+    ) async throws -> [String: Any] {
+        var latest = try await v44BState(holder: holder)
+        for _ in 0..<60 {
+            if predicate(latest) { return latest }
+            try await Task.sleep(for: .milliseconds(250))
+            latest = try await v44BState(holder: holder)
+        }
+        XCTFail("The V4.4B fixture did not reach the expected persisted state.")
+        return latest
+    }
+
+    @MainActor
+    private func v44BIntent(in state: [String: Any], description: String) throws -> [String: Any] {
+        let rows = try XCTUnwrap(state["intentRows"] as? [[String: Any]])
+        return try XCTUnwrap(rows.first {
+            ($0["terms"] as? [String: Any])?["description"] as? String == description
+        })
+    }
+
+    @MainActor
+    private func v44BFixture(in state: [String: Any]) throws -> [String: Any] {
+        try XCTUnwrap(state["fixture"] as? [String: Any])
+    }
+
+    @MainActor
+    private func v44BRevision(_ state: [String: Any]) throws -> Int {
+        try XCTUnwrap(Int(try XCTUnwrap(state["revision"] as? String)))
+    }
+
+    @MainActor
+    private func v44BUIReceiptID(_ app: XCUIApplication) throws -> String {
+        let receiptID = app.staticTexts["mvp.transaction.confirmedID"]
+        show(app, receiptID)
+        return try XCTUnwrap(UUID(uuidString: receiptID.label)?.uuidString)
+    }
+
+    @MainActor
+    private func closeV44BPending(_ app: XCUIApplication) {
+        let close = app.buttons["mvp.intent.close"]
+        show(app, close)
+        tap(close)
+        tap(app.sheets.buttons["Encerrar sem efeito"])
     }
 
     @MainActor
@@ -559,24 +1774,22 @@ final class MvpAccountIntegrationTests: XCTestCase {
         }
         continueAfterFailure = false
         let app = launchI4()
-        if app.buttons["Sair"].waitForExistence(timeout: 2) { tap(app.buttons["Sair"]) }
+        signOutOfExistingIdentitySession(app)
         signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
         let balance = app.staticTexts["mvp.account.balance"]
         waitForLabel(balance, "R$ 782,00")
         let standardHeight = balance.frame.height
 
-        openI4Movement(app, named: "Padaria I4")
+        openMovement(app, named: "Padaria I4")
         tap(app.buttons["mvp.audit.open.correct"])
         typeAudit(app, amount: "24,00", reason: "Valor do comprovante")
         let projected = app.descendants(matching: .any)["mvp.audit.projectedBalance"]
         show(app, projected)
-        XCTAssertEqual(projected.value as? String, "R$ 783,00")
+        XCTAssertTrue(accessibleText(projected).contains("R$ 783,00"))
         let projectedDifference = app.descendants(matching: .any)["mvp.audit.projectedDifference"]
         show(app, projectedDifference)
-        XCTAssertEqual(projectedDifference.value as? String, "mais R$ 1,00")
-        let confirm = app.buttons["mvp.audit.confirm"]
-        show(app, confirm)
-        tap(confirm)
+        XCTAssertTrue(accessibleText(projectedDifference).contains("+R$ 1,00"))
+        submitAuditPassword(app, "fictional i4 password")
         let replayURL = try XCTUnwrap(URL(string: "https://localhost:55456/__i4/replay"))
         var interrupted = false
         for _ in 0..<30 {
@@ -598,6 +1811,9 @@ final class MvpAccountIntegrationTests: XCTestCase {
         app.launch()
         waitForLabel(balance, "R$ 783,00")
         XCTAssertGreaterThan(balance.frame.height, standardHeight)
+        let retry = app.buttons["mvp.intent.retry"]
+        show(app, retry)
+        tap(retry)
         var replayed = false
         for _ in 0..<40 {
             let (proof, _) = try await URLSession.shared.data(from: replayURL)
@@ -612,52 +1828,222 @@ final class MvpAccountIntegrationTests: XCTestCase {
         openChecks(app)
         let original = app.descendants(matching: .any)["mvp.check.originalDifference"]
         show(app, original)
-        XCTAssertEqual(original.value as? String, "mais R$ 45,00")
+        XCTAssertTrue(accessibleText(original).contains("+R$ 45,00"))
         let residual = app.descendants(matching: .any)["mvp.check.remainingDifference"]
         show(app, residual)
-        XCTAssertEqual(residual.value as? String, "mais R$ 1,00")
+        XCTAssertTrue(accessibleText(residual).contains("+R$ 1,00"))
         try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription])
         attachScreen(app, named: "I4 S03: R$ 1 reaberto, original R$ 45, Dynamic Type máximo")
     }
 
     @MainActor
-    func testI4InvalidatesAndReplacesOverHTTPS() throws {
+    func testI4CorrectsAndShowsReceiptWithoutReplayOverHTTPS() throws {
         guard ProcessInfo.processInfo.environment["FINTECH_I4_HTTPS_TEST"] == "1" else {
             throw XCTSkip("Requires the disposable I4 HTTPS fixture.")
         }
         continueAfterFailure = false
-        let app = launchI4()
-        if app.buttons["Sair"].waitForExistence(timeout: 2) { tap(app.buttons["Sair"]) }
+        let app = launchI4(portuguese: true)
+        signOutOfExistingIdentitySession(app)
+        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 782,00")
+        openMovement(app, named: "Padaria I4")
+        let movement = app.staticTexts["mvp.history.canonicalID"]
+        show(app, movement)
+        let movementID = try XCTUnwrap(UUID(uuidString: movement.label))
+        let correct = app.buttons["mvp.audit.correct"]
+        show(app, correct)
+        tap(correct)
+        let reason = "Valor do comprovante"
+        typeAudit(app, amount: "24,00", reason: reason)
+        assertI4Amount(app, identifier: "mvp.audit.projectedBalance", amount: "R$ 783,00")
+        assertI4Amount(app, identifier: "mvp.audit.projectedDifference", amount: "+R$ 1,00")
+        let receiptID = try confirmAuditReceipt(app, action: "Corrigir lançamento", reason: reason, revision: "7", password: "fictional i4 password")
+        XCTAssertNotEqual(receiptID, movementID)
+
+        assertI4Version(app, title: "Registro original", amount: "R$ 25,00")
+        assertI4Version(app, title: "Correção", amount: "R$ 24,00", reason: reason)
+        selectI4Tab(app, "home")
+        assertI4Amount(app, identifier: "mvp.account.balance", amount: "R$ 783,00")
+        selectI4Tab(app, "review")
+        assertI4Amount(app, identifier: "mvp.check.originalDifference", amount: "+R$ 45,00")
+        assertI4Amount(app, identifier: "mvp.check.remainingDifference", amount: "+R$ 1,00")
+        attachScreen(app, named: "RF-036: divergência original e resíduo após correção")
+    }
+
+    @MainActor
+    func testI4InvalidatesAndReplacesOverHTTPS() throws {
+        guard ProcessInfo.processInfo.environment["FINTECH_I4_HTTPS_TEST"] == "1" else {
+            throw XCTSkip("Requires the disposable I4 HTTPS fixture with I4_V42B_SUCCESSION=1.")
+        }
+        continueAfterFailure = false
+        let app = launchI4(portuguese: true)
+        signOutOfExistingIdentitySession(app)
         signIn(app, email: "i4-b@example.test", password: "fictional i4 password")
         waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 782,00")
-        openI4Movement(app, named: "Despesa duplicada I4")
-        tap(app.buttons["mvp.audit.open.invalidate"])
-        typeAudit(app, amount: nil, reason: "Lancamento duplicado")
-        let projected = app.descendants(matching: .any)["mvp.audit.projectedBalance"]
-        show(app, projected)
-        XCTAssertEqual(projected.value as? String, "R$ 802,00")
+        openMovement(app, named: "Despesa duplicada I4")
+        let movement = app.staticTexts["mvp.history.canonicalID"]
+        show(app, movement)
+        let movementID = try XCTUnwrap(UUID(uuidString: movement.label))
+        let invalidate = app.buttons["mvp.audit.invalidate"]
+        show(app, invalidate)
+        tap(invalidate)
+        let reason = "Lancamento duplicado"
+        typeAudit(app, amount: nil, reason: reason)
+        assertI4Amount(app, identifier: "mvp.audit.projectedBalance", amount: "R$ 802,00")
+        assertI4Amount(app, identifier: "mvp.audit.projectedDifference", title: "Resíduo projetado", amount: "+R$ 20,00")
+        _ = try confirmAuditReceipt(app, action: "Invalidar lançamento", reason: reason, revision: "8", password: "fictional i4 password")
+
+        assertI4Version(app, title: "Invalidação", amount: "R$ 20,00", reason: reason)
+        assertI4Version(app, title: "Registro original", amount: "R$ 20,00")
+        show(app, movement)
+        XCTAssertEqual(UUID(uuidString: movement.label), movementID)
+        selectI4Tab(app, "home")
+        assertI4Amount(app, identifier: "mvp.account.balance", amount: "R$ 802,00")
+        selectI4Tab(app, "review")
+        assertI4Amount(app, identifier: "mvp.check.originalDifference", title: "Divergência original", amount: "+R$ 45,00")
+        assertI4Amount(app, identifier: "mvp.check.remainingDifference", title: "Divergência restante no corte", amount: "+R$ 20,00")
+        attachScreen(app, named: "RF-037: resíduo após invalidação")
+
+        let firstReason = "Erro de digitacao"
+        let secondReason = "Valor revisto no comprovante"
+        let replace = app.buttons.matching(identifier: "mvp.check.replace").firstMatch
+        app.swipeDown(velocity: .fast)
+        show(app, replace)
+        tap(replace)
+        assertI4Amount(app, title: "Valor registrado", amount: "R$ 802,00")
+        typeAudit(app, amount: "801,00", reason: firstReason)
+        assertI4Amount(app, identifier: "mvp.audit.projectedDifference", amount: "+R$ 1,00")
+        let middle = try confirmAuditReceipt(app, action: "Substituir conferência", reason: firstReason, revision: "9", password: "fictional i4 password")
+
+        show(app, replace)
+        tap(replace)
+        assertI4Amount(app, title: "Valor registrado", amount: "R$ 801,00")
+        typeAudit(app, amount: "802,00", reason: secondReason)
+        assertI4Amount(app, identifier: "mvp.audit.projectedDifference", amount: "R$ 0,00")
+        let successor = try confirmAuditReceipt(app, action: "Substituir conferência", reason: secondReason, revision: "10", password: "fictional i4 password")
+
+        let lineage = app.buttons.matching(identifier: "mvp.check.lineage").firstMatch
+        show(app, lineage)
+        tap(lineage)
+        let identity = app.staticTexts["mvp.check.lineage.id"]
+        waitForLabel(identity, successor.uuidString)
+        XCTAssertNotEqual(middle, successor)
+        assertI4Amount(app, title: "Valor informado", amount: "R$ 802,00")
+        let predecessor = app.buttons["mvp.check.lineage.predecessor"]
+        show(app, predecessor)
+        tap(predecessor)
+        waitForLabel(identity, middle.uuidString)
+        assertI4Amount(app, title: "Valor informado", amount: "R$ 801,00")
+        show(app, app.staticTexts["Motivo: \(firstReason)"])
+        show(app, app.staticTexts["Motivo: \(secondReason)"])
+        attachScreen(app, named: "RF-038: identidade de B e motivos de A→B e B→C")
+        show(app, predecessor)
+        tap(predecessor)
+        show(app, identity)
+        let original = try XCTUnwrap(UUID(uuidString: identity.label))
+        XCTAssertNotEqual(original, middle)
+        XCTAssertNotEqual(original, successor)
+        assertI4Amount(app, title: "Valor informado", amount: "R$ 802,00")
+        let next = app.buttons["mvp.check.lineage.successor"]
+        show(app, next)
+        tap(next)
+        waitForLabel(identity, middle.uuidString)
+        show(app, next)
+        tap(next)
+        waitForLabel(identity, successor.uuidString)
+        attachScreen(app, named: "RF-038: identidade de C após navegação A→B→C")
+    }
+
+    @MainActor
+    private func submitAuditPassword(_ app: XCUIApplication, _ password: String) {
+        let field = app.secureTextFields["mvp.audit.password"]
+        show(app, field)
+        tap(field)
+        field.typeText(password)
         let confirm = app.buttons["mvp.audit.confirm"]
         show(app, confirm)
         tap(confirm)
-        let invalidated = app.descendants(matching: .any).matching(identifier: "mvp.audit.version.invalidate").firstMatch
-        show(app, invalidated)
-        XCTAssertTrue(invalidated.label.contains("Lancamento duplicado"))
-        tap(app.navigationBars.firstMatch.buttons.firstMatch)
-        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 802,00")
+    }
 
-        openChecks(app)
-        let remaining = app.descendants(matching: .any)["mvp.check.remainingDifference"]
-        show(app, remaining)
-        XCTAssertEqual(remaining.value as? String, "mais R$ 20,00")
-        let replace = app.buttons.matching(identifier: "mvp.audit.open.replace_check").firstMatch
-        show(app, replace)
-        tap(replace)
-        typeAudit(app, amount: "819,00", reason: "Erro de digitacao")
-        show(app, confirm)
-        tap(confirm)
-        let replaced = app.staticTexts["Conferência substituída"]
-        show(app, replaced)
-        attachScreen(app, named: "I4: conferência original preservada após substituição")
+    @MainActor
+    private func confirmAuditReceipt(
+        _ app: XCUIApplication, action: String, reason: String, revision: String, password: String? = nil
+    ) throws -> UUID {
+        if let password {
+            submitAuditPassword(app, password)
+        } else {
+            let confirm = app.buttons["mvp.audit.confirm"]
+            show(app, confirm)
+            tap(confirm)
+        }
+        return try readAuditReceipt(app, action: action, reason: reason, revision: revision)
+    }
+
+    @MainActor
+    private func readAuditReceipt(
+        _ app: XCUIApplication, action: String, reason: String, revision: String
+    ) throws -> UUID {
+        let receipt = app.staticTexts["mvp.audit.receipt.id"]
+        XCTAssertTrue(receipt.waitForExistence(timeout: 10), "Recibo esperado para \(action)")
+        let rawLabel = receipt.label
+        let rawValue = receipt.value as? String
+        let evidence = XCTAttachment(
+            string: "label=\(String(reflecting: rawLabel))\nvalue=\(String(reflecting: rawValue))\n\n\(app.debugDescription)"
+        )
+        evidence.name = "Receipt accessibility hierarchy · \(action)"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        let rawID = rawLabel.components(separatedBy: ",").last?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = try XCTUnwrap(
+            rawID.flatMap { UUID(uuidString: $0) },
+            "UUID parsing failed for the final label field; label=\(String(reflecting: rawLabel)), value=\(String(reflecting: rawValue))"
+        )
+        let revisionElement = app.staticTexts["mvp.audit.receipt.revision"]
+        XCTAssertTrue(revisionElement.waitForExistence(timeout: 10), "Revisão esperada para \(action)")
+        let publishedRevision = revisionElement.label.components(separatedBy: ",").last?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(publishedRevision, revision, "Revisão bruta publicada: \(String(reflecting: revisionElement.label))")
+        let actionLabel = app.staticTexts.matching(NSPredicate(format: "label == %@", action)).firstMatch
+        XCTAssertTrue(actionLabel.exists, "Ação publicada no recibo: \(action)")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", reason)).firstMatch.exists)
+        attachScreen(app, named: "\(action), recibo \(id.uuidString), revisão \(revision)")
+        tap(app.buttons["mvp.audit.done"])
+        return id
+    }
+
+    @MainActor
+    private func assertI4Version(_ app: XCUIApplication, title: String, amount: String, reason: String? = nil) {
+        show(app, app.staticTexts[title])
+        assertI4Amount(app, title: "Valor", amount: amount)
+        if let reason { show(app, app.staticTexts["Motivo: \(reason)"]) }
+        attachScreen(app, named: "I4: \(title), \(amount)")
+    }
+
+    @MainActor
+    private func assertI4Amount(_ app: XCUIApplication, identifier: String? = nil, title: String? = nil, amount: String) {
+        let query = identifier.map { app.staticTexts.matching(identifier: $0) } ?? app.staticTexts
+        if let title {
+            let expected = "\(title)\n\(amount)"
+            let labels = [" ", "\u{00A0}", "\u{202F}"].map {
+                expected.replacingOccurrences(of: "R$ ", with: "R$\($0)")
+            }
+            let matching = query.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+            show(app, matching)
+            XCTAssertEqual(normalizedLabel(matching.label), expected)
+        } else {
+            let element = query.firstMatch
+            show(app, element)
+            XCTAssertTrue(normalizedLabel(element.label).split(separator: "\n").contains(Substring(amount)),
+                          "Esperado: \(amount). Observado: \(element.label)")
+        }
+    }
+
+    @MainActor
+    private func selectI4Tab(_ app: XCUIApplication, _ name: String) {
+        let tab = app.buttons.matching(identifier: "mvp.tab.\(name)").firstMatch
+        if !tab.isSelected { tap(tab) }
+        XCTAssertTrue(tab.isSelected, "A aba \(name) deve estar selecionada")
     }
 
 #if compiler(>=6.4)
@@ -700,17 +2086,37 @@ final class MvpAccountIntegrationTests: XCTestCase {
 #endif
 
     @MainActor
-    private func launchI4() -> XCUIApplication {
+    private func launchI4(
+        portuguese: Bool = true,
+        apiBaseURL: String = "https://localhost:55456",
+        maximumDynamicType: Bool = false
+    ) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account"]
-        app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55456"
+        app.launchArguments = ["-staging", "-mvp-account", "-identity-v1"]
+        configureAppLocale(
+            app,
+            language: portuguese ? "pt-BR" : "en",
+            region: portuguese ? "pt_BR" : "en_US"
+        )
+        if maximumDynamicType {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = apiBaseURL
         app.launch()
         return app
     }
 
     @MainActor
-    private func openI4Movement(_ app: XCUIApplication, named name: String) {
+    private func configureAppLocale(_ app: XCUIApplication, language: String, region: String) {
+        app.launchArguments += ["-AppleLanguages", "(\(language))", "-AppleLocale", region]
+    }
+
+    @MainActor
+    private func openMovement(_ app: XCUIApplication, named name: String) {
+        let movementsTab = app.buttons.matching(identifier: "mvp.tab.movements").firstMatch
+        if !movementsTab.isSelected { tap(movementsTab) }
+        XCTAssertTrue(movementsTab.isSelected)
         let row = app.buttons.matching(identifier: "mvp.history.entry")
             .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
         show(app, row)
@@ -779,10 +2185,12 @@ final class MvpAccountIntegrationTests: XCTestCase {
 
     @MainActor
     private func confirmDistinctRecovery(_ app: XCUIApplication) {
-        let create = app.buttons["mvp.recovery.create"]
+        let create = app.buttons["mvp.recovery.reviewCreate"]
         show(app, create)
         tap(create)
-        tap(app.buttons["Confirmar despesa distinta"])
+        let confirm = app.buttons["mvp.recovery.confirm"]
+        show(app, confirm)
+        tap(confirm)
     }
 
     private func recoveryRequestCount(_ baseURL: String) async throws -> String {
@@ -936,17 +2344,33 @@ final class MvpAccountIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    private func signOutOfExistingIdentitySession(_ app: XCUIApplication) {
+        let account = app.buttons["identity.open"]
+        if account.waitForExistence(timeout: 3) {
+            tap(account)
+            show(app, app.buttons["Sair"].firstMatch)
+            tap(app.buttons["Sair"].firstMatch)
+            tap(app.sheets.buttons["Sair"].firstMatch)
+        } else if app.buttons["Sair"].exists {
+            tap(app.buttons["Sair"])
+        }
+    }
+
+    @MainActor
     private func signIn(_ app: XCUIApplication, email: String, password: String = "i1a disposable password") {
-        let emailField = app.textFields["Email"]
+        let emailField = app.textFields.firstMatch
         tap(emailField)
-        if let previous = emailField.value as? String, previous != "Email", !previous.isEmpty {
+        if let previous = emailField.value as? String, !["Email", "E-mail"].contains(previous), !previous.isEmpty {
             emailField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
         }
         emailField.typeText(email)
-        let passwordField = app.secureTextFields["Password"]
+        let passwordField = app.secureTextFields.firstMatch
         tap(passwordField)
         passwordField.typeText(password)
-        tap(app.buttons["authentication.submit"])
+        let submit = app.buttons["authentication.submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 15))
+        XCTAssertTrue(submit.isEnabled)
+        submit.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
         let skipPasswordSave = app.buttons["Not Now"]
         for _ in 0..<3 {
             guard skipPasswordSave.waitForExistence(timeout: 3) else { break }
@@ -955,23 +2379,69 @@ final class MvpAccountIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    private func register(_ app: XCUIApplication, amountDigits: String, description: String, income: Bool = false) {
-        let open = app.buttons["Registrar lançamento"]
+    private func register(
+        _ app: XCUIApplication, amountDigits: String, description: String,
+        income: Bool = false, expectsReceipt: Bool = true, verifyV234Receipt: Bool = false
+    ) {
+        let open = app.buttons["Registrar movimentação"]
         show(app, open)
         tap(open)
         if income { tap(app.segmentedControls["createTransaction.type"].buttons["Income"]) }
-        let amount = app.textFields["createTransaction.amount"]
-        tap(amount)
-        amount.typeText(amountDigits)
         let field = app.textViews["createTransaction.description"]
         tap(field)
         field.typeText(description)
-        tap(app.buttons["createTransaction.submit"])
+        let amount = app.textFields["createTransaction.amount"]
+        tap(amount)
+        amount.typeText(amountDigits)
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            let title = app.navigationBars["Registrar movimentação"].staticTexts["Registrar movimentação"]
+            tap(title)
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        }
+        let submit = app.buttons["createTransaction.submit"]
+        show(app, submit)
+        if verifyV234Receipt { attachScreen(app, named: "Antes do envio") }
+        tap(submit)
+        if expectsReceipt {
+            let receipt = app.descendants(matching: .any)["createTransaction.status"]
+            let receiptDescription = receipt.staticTexts["createTransaction.successDescription"]
+            let receiptReady = receiptDescription.waitForExistence(timeout: 15)
+            if verifyV234Receipt {
+                attachScreen(app, named: "Após o envio")
+                let hierarchy = XCTAttachment(string: app.debugDescription)
+                hierarchy.name = "Hierarquia após o envio"
+                hierarchy.lifetime = .keepAlways
+                add(hierarchy)
+            }
+            XCTAssertTrue(receiptReady, "O recibo não apareceu após o envio")
+            if verifyV234Receipt {
+                XCTAssertTrue(receipt.staticTexts["Lançamento registrado"].exists)
+                let receiptType = receipt.descendants(matching: .any).matching(
+                    NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Despesa", "Despesa")
+                ).firstMatch
+                XCTAssertTrue(receiptType.exists)
+                let receiptAmount = receipt.descendants(matching: .any).matching(
+                    NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "55,00", "55,00")
+                ).firstMatch
+                XCTAssertTrue(receiptAmount.exists)
+                XCTAssertEqual(receiptDescription.label, description)
+            }
+            let done = app.buttons.matching(identifier: "createTransaction.submit")
+                .matching(NSPredicate(format: "label IN %@", ["Concluir", "Done"])).firstMatch
+            show(app, done)
+            if verifyV234Receipt {
+                XCTAssertEqual(done.label, "Concluir")
+                attachScreen(app, named: "Ação Concluir")
+            }
+            tap(done)
+            if verifyV234Receipt { XCTAssertTrue(done.waitForNonExistence(timeout: 5)) }
+        }
     }
 
     @MainActor
-    private func show(_ app: XCUIApplication, _ element: XCUIElement) {
-        for _ in 0..<4 {
+    private func show(_ app: XCUIApplication, _ element: XCUIElement, swipeLimit: Int = 4) {
+        for _ in 0..<swipeLimit {
             if element.waitForExistence(timeout: 2) {
                 let frame = element.frame
                 let navigationBottom = app.navigationBars.firstMatch.frame.maxY
@@ -988,9 +2458,29 @@ final class MvpAccountIntegrationTests: XCTestCase {
 
     @MainActor
     private func waitForLabel(_ element: XCUIElement, _ label: String) {
-        let predicate = NSPredicate(format: "exists == true AND label == %@", label)
+        let expected = normalizedLabel(label)
+        let predicate = NSPredicate { object, _ in
+            guard let element = object as? XCUIElement else { return false }
+            return self.normalizedLabel(element.label) == expected
+        }
         let wait = XCTNSPredicateExpectation(predicate: predicate, object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 15), .completed)
+    }
+
+    @MainActor
+    private func normalizedLabel(_ value: String) -> String {
+        value.replacingOccurrences(of: "\u{00A0}", with: " ")
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+    }
+
+    @MainActor
+    private func normalizedAccessibleText(_ element: XCUIElement) -> String {
+        normalizedLabel(accessibleText(element))
+    }
+
+    @MainActor
+    private func accessibleText(_ element: XCUIElement) -> String {
+        [element.label, element.value as? String ?? ""].joined(separator: " ")
     }
 
     @MainActor
