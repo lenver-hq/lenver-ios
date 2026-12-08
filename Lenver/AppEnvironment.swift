@@ -7,8 +7,18 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
 
     private static let productionBundleIdentifier = "com.ferrari.lenver"
     private static let stagingBundleIdentifier = "com.ferrari.lenver.staging"
+    private static let stagingReleaseAPIHost = "fintech-api-staging.onrender.com"
     static let productionKeychainService = "\(productionBundleIdentifier).authentication"
     static let stagingKeychainService = "\(stagingBundleIdentifier).authentication"
+
+    static func usesMvpAccount(
+        for environment: AppEnvironment,
+        arguments: [String],
+        isDebugBuild: Bool
+    ) -> Bool {
+        guard case .staging = environment else { return false }
+        return !isDebugBuild || arguments.contains("-mvp-account") || arguments.contains("-local-identity")
+    }
 
     var baseURL: URL {
         switch self {
@@ -84,7 +94,10 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
                   bundleIdentifier == Self.stagingBundleIdentifier else {
                 throw AppEnvironmentError.invalidStagingConfiguration
             }
-            return .staging(try stagingURL(releaseConfiguration["LENVER_API_BASE_URL"] as? String))
+            return .staging(try stagingURL(
+                releaseConfiguration["LENVER_API_BASE_URL"] as? String,
+                isReleaseArtifact: true
+            ))
         }
         guard configuredEnvironment == nil || configuredEnvironment == "production" else {
             throw AppEnvironmentError.invalidStagingConfiguration
@@ -92,12 +105,13 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
         return .production
     }
 
-    private static func stagingURL(_ value: String?) throws -> URL {
+    private static func stagingURL(_ value: String?, isReleaseArtifact: Bool = false) throws -> URL {
         guard let value,
               let components = URLComponents(string: value),
               components.scheme?.lowercased() == "https",
               let host = components.host,
               host.lowercased() != APIClient.productionBaseURL.host?.lowercased(),
+              !isReleaseArtifact || host.lowercased() == Self.stagingReleaseAPIHost,
               components.user == nil,
               components.password == nil,
               components.query == nil,

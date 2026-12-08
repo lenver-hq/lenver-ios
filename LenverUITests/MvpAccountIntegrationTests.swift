@@ -1363,10 +1363,15 @@ final class MvpAccountIntegrationTests: XCTestCase {
         attachScreen(app, named: "S06 · recibo recuperado após reabrir o app")
         tap(acknowledgement)
         XCTAssertTrue(acknowledgement.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["Início"].waitForExistence(timeout: 15))
         let balance = app.staticTexts["mvp.account.balance"]
-        for _ in 0..<8 where !balance.exists { app.swipeDown() }
-        show(app, balance, swipeLimit: 8)
+        let homeForm = app.collectionViews.firstMatch
+        for _ in 0..<8 {
+            if balance.exists && balance.isHittable { break }
+            homeForm.swipeDown()
+        }
         waitForLabel(balance, "R$ 827,00")
+        XCTAssertTrue(balance.isHittable, "O saldo precisa estar visível na tela Início")
         attachScreen(app, named: "S06 · saldo de R$ 827,00")
     }
 

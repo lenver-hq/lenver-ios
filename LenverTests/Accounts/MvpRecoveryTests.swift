@@ -103,6 +103,7 @@ struct MvpRecoveryTests {
         #expect(requests.compactMap { $0.url?.path } == [
             "/mvp/audit-authorizations", "/mvp/audited-changes", "/mvp/audited-changes/receipt", "/mvp/audited-changes/receipt"
         ])
+        try #require(requests.count == 4)
         #expect(Set(requests.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
         #expect(requests[1].value(forHTTPHeaderField: "Contextual-Proof") != nil)
         #expect(requests[2...].allSatisfy { $0.value(forHTTPHeaderField: "Contextual-Proof") == nil })
@@ -377,6 +378,36 @@ struct MvpRecoveryTests {
 
         try await reopened.remove(intent)
         #expect(try await reopened.load(environment: intent.environment, principalID: a) == nil)
+    }
+
+    @Test
+    func coordinatedDeletionClearsLocalFinancialAndIdentityIntents() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let environment = "https://deletion-local-store.unit.test"
+        let principalID = UUID()
+        let family = UUID()
+        let financialStore = MvpIntentStore(root: root.appending(path: "mvp", directoryHint: .isDirectory))
+        let identityStore = IdentityMethodIntentStore(environment: environment, root: root.appending(path: "identity", directoryHint: .isDirectory))
+        let financialIntent = MvpIntent(
+            environment: environment,
+            principalID: principalID,
+            accountID: UUID(),
+            operation: .transaction,
+            key: UUID(),
+            body: Data("synthetic deletion intent".utf8)
+        )
+        let identityIntent = IdentityMethodIntent(id: UUID(), action: .unlinkApple)
+
+        try await financialStore.save(financialIntent)
+        try await identityStore.save(identityIntent, family: family)
+        #expect(try await financialStore.load(environment: environment, principalID: principalID) == financialIntent)
+        #expect(try await identityStore.load(family: family) == identityIntent)
+
+        try await financialStore.clear(environment: environment, principalID: principalID)
+        try await identityStore.clear(family: family)
+        #expect(try await financialStore.load(environment: environment, principalID: principalID) == nil)
+        #expect(try await identityStore.load(family: family) == nil)
     }
 
     @Test(arguments: [false, true])

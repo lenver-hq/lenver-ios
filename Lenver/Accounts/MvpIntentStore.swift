@@ -154,6 +154,11 @@ actor MvpIntentStore {
         try FileManager.default.removeItem(at: url)
     }
 
+    func clear(environment: String, principalID: UUID) throws {
+        guard let intent = try load(environment: environment, principalID: principalID) else { return }
+        try remove(intent)
+    }
+
     private func anchorQuery(at url: URL) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,

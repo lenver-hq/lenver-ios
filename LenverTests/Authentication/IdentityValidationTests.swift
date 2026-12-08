@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Lenver
 
@@ -28,5 +29,15 @@ struct IdentityValidationTests {
         #expect(IdentityValidation.isVerificationCode("012345"))
         #expect(!IdentityValidation.isVerificationCode("12345"))
         #expect(!IdentityValidation.isVerificationCode("１２３４５６"))
+    }
+
+    @Test
+    func deletionSubmissionKeepsAmbiguousFailuresRecoverable() {
+        #expect(isDefinitiveDeletionRejection(.badRequest(messages: [])))
+        #expect(!isDefinitiveDeletionRejection(.unauthorized(messages: [])))
+        #expect(!isDefinitiveDeletionRejection(.rateLimited(retryAfter: 1)))
+        #expect(!isDefinitiveDeletionRejection(.idempotencyConflict(message: nil)))
+        #expect(!isDefinitiveDeletionRejection(.server(statusCode: 503, message: nil)))
+        #expect(!isDefinitiveDeletionRejection(.transport(code: .timedOut)))
     }
 }

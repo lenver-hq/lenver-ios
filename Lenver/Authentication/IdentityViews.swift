@@ -120,6 +120,7 @@ struct UserIdentityView: View {
     let service: IdentityService
     let session: AuthenticationSession
     let model: AuthenticationViewModel
+    let mvpIntentStore: MvpIntentStore
 
     @State private var showsLink = false
     @State private var confirmsSignOut = false
@@ -207,13 +208,14 @@ struct UserIdentityView: View {
                 }
             }
             Section {
+                NavigationLink("Delete account") {
+                    AccountDeletionView(service: service, session: session, model: model, mvpIntentStore: mvpIntentStore)
+                }
                 NavigationLink("Privacy") {
                     List {
                         Text("Your methods and current session control access to your Lenver account.")
-                        LabeledContent {
-                            Text("Unavailable in this version")
-                        } label: {
-                            Text("Delete account")
+                        NavigationLink("Delete account") {
+                            AccountDeletionView(service: service, session: session, model: model, mvpIntentStore: mvpIntentStore)
                         }
                     }
                     .navigationTitle("Privacy")

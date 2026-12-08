@@ -449,6 +449,71 @@ struct APIClientTests {
     }
 
     @Test
+    func stagingSessionRefusesRedirectToProduction() async throws {
+        let destination = try LoopbackHTTPServer(response: "204 No Content")
+        defer { destination.stop() }
+        let destinationURL = try await destination.start().appendingPathComponent("transactions")
+
+        let staging = try LoopbackHTTPServer(
+            response: "307 Temporary Redirect",
+            headers: "Location: \(destinationURL.absoluteString)\r\n"
+        )
+        defer { staging.stop() }
+        let stagingURL = try await staging.start()
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 5
+        configuration.timeoutIntervalForResource = 10
+        let session = URLSession(
+            configuration: configuration,
+            delegate: StagingURLSessionDelegate(),
+            delegateQueue: nil
+        )
+        defer { session.invalidateAndCancel() }
+
+        let body = ["marker": "synthetic-redirect-body"]
+        let authorization = "Bearer synthetic-redirect-token"
+        let client = APIClient(baseURL: stagingURL, session: session)
+        await #expect(throws: APIError.http(statusCode: 307, message: nil)) {
+            try await client.postWithoutResponse(
+                path: "transactions",
+                body: body,
+                headers: ["Authorization": authorization],
+                expectedStatusCode: 204
+            )
+        }
+
+        let origin = staging.snapshot
+        try #require(origin.connections == 1)
+        try #require(origin.requests.count == 1)
+        let request = try #require(origin.requests.first)
+        #expect(request.head.hasPrefix("POST /transactions HTTP/1.1\r\n"))
+        #expect(request.head.lowercased().contains("\r\nauthorization: \(authorization.lowercased())\r\n"))
+        let expectedBody = try APIClient.freeze(body)
+        #expect(request.body == expectedBody)
+
+        let refused = destination.snapshot
+        try #require(refused.connections == 0)
+        #expect(refused.requests.isEmpty)
+
+        // Confirm the same 307 reaches this destination and replays the POST without the staging delegate.
+        let control = URLSession(configuration: configuration)
+        defer { control.invalidateAndCancel() }
+        try await APIClient(baseURL: stagingURL, session: control).postWithoutResponse(
+            path: "transactions",
+            body: body,
+            headers: ["Authorization": authorization],
+            expectedStatusCode: 204
+        )
+        let followed = destination.snapshot
+        #expect(followed.connections == 1)
+        try #require(followed.requests.count == 1)
+        let replay = try #require(followed.requests.first)
+        #expect(replay.head.hasPrefix("POST /transactions HTTP/1.1\r\n"))
+        #expect(replay.body == expectedBody)
+    }
+
+    @Test
     func taskCancellationPropagates() async throws {
         URLProtocolStub.install(for: baseURL) { _ in .pending }
         defer { URLProtocolStub.reset(for: baseURL) }

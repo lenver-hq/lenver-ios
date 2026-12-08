@@ -345,6 +345,19 @@ final class AuthenticationViewModel {
         signOutResult = result
     }
 
+    func accountDeletionAccepted() async -> Bool {
+        abandonApple()
+        linkingState = .none
+        identityStatus = nil
+        identityGeneration = nil
+        resetMethodRecovery()
+        password = ""
+        linkPassword = ""
+        state = .unauthenticated
+        remoteSignOutPending = false
+        return (await session.signOutLocally()).confirmed
+    }
+
     func reloadIdentity() async {
         await loadIdentity(generation: session.currentGeneration())
     }

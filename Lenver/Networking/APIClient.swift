@@ -1,5 +1,17 @@
 import Foundation
 
+nonisolated final class StagingURLSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 nonisolated struct APIClient: Sendable {
     static let productionBaseURL = URL(string: "https://fintech-api-87yw.onrender.com")!
 
@@ -24,11 +36,12 @@ nonisolated struct APIClient: Sendable {
 
     func get<Response>(
         path: String,
-        expectedGeneration: Int,
-        queryItems: [URLQueryItem] = []
+        expectedGeneration: Int? = nil,
+        queryItems: [URLQueryItem] = [],
+        headers: [String: String] = [:]
     ) async throws -> Response where Response: Decodable & Sendable {
         let data = try await execute(
-            path: path, method: "GET", body: nil, headers: [:],
+            path: path, method: "GET", body: nil, headers: headers,
             expectedStatusCode: 200, expectedGeneration: expectedGeneration,
             queryItems: queryItems
         )
@@ -119,7 +132,7 @@ nonisolated struct APIClient: Sendable {
             .reduce(baseURL) { $0.appendingPathComponent(String($1)) }
 
         var request = URLRequest(url: queryItems.isEmpty ? url : url.appending(queryItems: queryItems))
-        if authenticationSession != nil || path.hasPrefix("/v1/auth/") {
+        if authenticationSession != nil || path.hasPrefix("/v1/auth/") || path.hasPrefix("/v1/deletions") {
             request.cachePolicy = .reloadIgnoringLocalCacheData
         }
         request.httpMethod = method

@@ -17,26 +17,63 @@ struct ContentView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsIdentity = false
+    @State private var pendingDeletion: AccountDeletionRecord?
+    @State private var deletionCheckComplete = false
+    @State private var deletionStorageUnavailable = false
 
     var body: some View {
         Group {
-            switch authenticationViewModel.state {
-            case .restoring:
+            if !deletionCheckComplete {
                 ProgressView("Restoring session…")
-            case .authenticated:
-                if let identityService, authenticationViewModel.identityStatus?.financialAccess != true {
-                    IdentityVerificationView(
-                        service: identityService, session: authenticationSession, model: authenticationViewModel
-                    )
-                } else {
-                    authenticatedContent
+            } else if deletionStorageUnavailable {
+                ContentUnavailableView("Account status unavailable", systemImage: "lock.fill", description: Text("Protected deletion status could not be read. No financial data is shown."))
+            } else if let pendingDeletion, let identityService {
+                NavigationStack {
+                    AccountDeletionStatusView(
+                        service: identityService,
+                        mvpIntentStore: mvpIntentStore,
+                        record: pendingDeletion
+                    ) { _ in self.pendingDeletion = nil }
                 }
-            case .unauthenticated, .authenticating, .failure:
-                AuthenticationView(viewModel: authenticationViewModel, identityService: identityService)
+                .concealWhenInactive()
+            } else {
+                switch authenticationViewModel.state {
+                case .restoring:
+                    ProgressView("Restoring session…")
+                case .authenticated:
+                    if let identityService, authenticationViewModel.identityStatus?.financialAccess != true {
+                        IdentityVerificationView(
+                            service: identityService, session: authenticationSession, model: authenticationViewModel
+                        )
+                    } else {
+                        authenticatedContent
+                    }
+                case .unauthenticated, .authenticating, .failure:
+                    AuthenticationView(viewModel: authenticationViewModel, identityService: identityService)
+                }
             }
         }
         .concealWhenInactive()
-        .task { await authenticationViewModel.restore() }
+        .task {
+            if let identityService {
+                do {
+                    if let record = try await identityService.deletionStore.load(environment: identityService.environment) {
+                        if record.submitted {
+                            pendingDeletion = record
+                            deletionCheckComplete = true
+                            return
+                        }
+                        try await identityService.deletionStore.remove(requestID: record.requestID)
+                    }
+                } catch {
+                    deletionStorageUnavailable = true
+                    deletionCheckComplete = true
+                    return
+                }
+            }
+            deletionCheckComplete = true
+            await authenticationViewModel.restore()
+        }
         .task { await authenticationViewModel.observeSession() }
         .task(id: scenePhase) {
             if scenePhase == .active, authenticationViewModel.state == .authenticated {
@@ -45,6 +82,9 @@ struct ContentView: View {
         }
         .onChange(of: authenticationViewModel.state) { _, state in
             if state != .authenticated { showsIdentity = false }
+            if state == .unauthenticated {
+                Task { await restorePendingDeletionStatus() }
+            }
         }
     }
 
@@ -79,7 +119,10 @@ struct ContentView: View {
     private func identityNavigation(canClose: Bool) -> some View {
         if let identityService {
             NavigationStack {
-                UserIdentityView(service: identityService, session: authenticationSession, model: authenticationViewModel)
+                UserIdentityView(
+                    service: identityService, session: authenticationSession,
+                    model: authenticationViewModel, mvpIntentStore: mvpIntentStore
+                )
                     .toolbar {
                         if canClose {
                             ToolbarItem(placement: .confirmationAction) {
@@ -94,6 +137,18 @@ struct ContentView: View {
 
     private func signOut() {
         Task { await authenticationViewModel.logout() }
+    }
+
+    @MainActor
+    private func restorePendingDeletionStatus() async {
+        guard let identityService else { return }
+        do {
+            if let record = try await identityService.deletionStore.load(environment: identityService.environment), record.submitted {
+                pendingDeletion = record
+            }
+        } catch {
+            deletionStorageUnavailable = true
+        }
     }
 }
 

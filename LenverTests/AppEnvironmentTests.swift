@@ -144,7 +144,7 @@ struct AppEnvironmentTests {
 
     @Test
     func releaseStagingUsesSeparateEnvironmentAndKeychain() throws {
-        let url = "https://staging.example.test/api"
+        let url = "https://fintech-api-staging.onrender.com/api"
         let environment = try AppEnvironment.resolve(
             arguments: [],
             environment: [:],
@@ -167,12 +167,25 @@ struct AppEnvironmentTests {
             releaseConfiguration: [
                 "CFBundleIdentifier": "com.ferrari.lenver.staging",
                 "LENVER_API_ENVIRONMENT": "staging",
-                "LENVER_API_BASE_URL": "https://staging.example.test/v2"
+                "LENVER_API_BASE_URL": "https://fintech-api-staging.onrender.com/v2"
             ],
             isDebug: false,
             isStagingRelease: true
         )
         #expect(changedEndpoint.keychainService != environment.keychainService)
+    }
+
+    @Test
+    func mvpAccountIsEnabledForStagingReleaseOnly() {
+        let staging = AppEnvironment.staging(URL(string: "https://fintech-api-staging.onrender.com")!)
+
+        #expect(AppEnvironment.usesMvpAccount(for: staging, arguments: [], isDebugBuild: false))
+        #expect(!AppEnvironment.usesMvpAccount(for: staging, arguments: [], isDebugBuild: true))
+        #expect(AppEnvironment.usesMvpAccount(
+            for: staging, arguments: ["-mvp-account"], isDebugBuild: true
+        ))
+        #expect(!AppEnvironment.usesMvpAccount(for: .production, arguments: [], isDebugBuild: false))
+        #expect(!AppEnvironment.usesMvpAccount(for: .uiTesting, arguments: [], isDebugBuild: false))
     }
 
     @Test(arguments: [nil, "production", "unknown"] as [String?])
@@ -211,6 +224,8 @@ struct AppEnvironmentTests {
         nil,
         "http://staging.example.test",
         "https://fintech-api-87yw.onrender.com",
+        "https://api.lenver.app",
+        "https://staging.example.test",
         "https://user:password@staging.example.test",
         "https://staging.example.test?token=value"
     ] as [String?])
