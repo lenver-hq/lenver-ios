@@ -167,6 +167,128 @@ struct MvpAccountTests {
     }
 
     @Test
+    func authenticatedSummaryLoadsBeforeHistoryAndBlocksWritesDuringInitialLoad() async throws {
+        let baseURL = URL(string: "https://mvp-summary-before-history.unit.test")!
+        let accountID = UUID(uuidString: "6f10167d-4b3d-4dd4-8de3-100000000020")!
+        let accountSummary = Data("""
+            {"principalId":"7a6ac2d9-2904-4002-88e1-7a472365a584",
+            "account":{"id":"\(accountID)","name":"Conta pessoal"},"legacyAccounts":[],"status":"available",
+            "base":{"baseMinor":"0","coverageStart":"2026-01-01T12:00:00.000000Z","referenceZone":"UTC"},
+            "balanceMinor":"0","revision":"1","asOf":"2026-01-01T12:01:00.000000Z"}
+            """.utf8)
+        let (historyRequests, historyContinuation) = AsyncStream<Void>.makeStream()
+        URLProtocolStub.install(for: baseURL) { request in
+            if request.url?.path.hasSuffix("/history") == true {
+                historyContinuation.yield(())
+                return .pending
+            }
+            let data = request.url?.path == "/mvp/account"
+                ? accountSummary : Self.noPendingIntents
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+            ))
+            return .response(response, data)
+        }
+        defer {
+            URLProtocolStub.reset(for: baseURL)
+            historyContinuation.finish()
+        }
+
+        let (session, service) = makeService(baseURL)
+        let model = MvpAccountViewModel(service: service, session: session)
+        let load = Task { await model.load() }
+        let historyStarted = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                for await _ in historyRequests { return true }
+                return false
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(5))
+                return false
+            }
+            let result = await group.next() ?? false
+            group.cancelAll()
+            return result
+        }
+        guard historyStarted else {
+            load.cancel()
+            await load.value
+            Issue.record("Expected the account summary to precede history loading.")
+            return
+        }
+
+        guard case let .loaded(summary) = model.state else {
+            load.cancel()
+            await load.value
+            Issue.record("Expected the authenticated account summary to be available.")
+            return
+        }
+        #expect(summary.balanceMinor == "0")
+        #expect(model.busy)
+        #expect(!model.canWrite)
+
+        load.cancel()
+        await load.value
+    }
+
+    @Test
+    func foregroundKeepsHistoryUntilTheAccountRevisionChanges() async throws {
+        let baseURL = URL(string: "https://mvp-foreground-\(UUID()).unit.test")!
+        let offline = Mutex(false)
+        let revision = Mutex("1")
+        let histories = Mutex(0)
+        URLProtocolStub.install(for: baseURL) { request in
+            let url = try #require(request.url)
+            if offline.withLock({ $0 }) { return .failure(URLError(.notConnectedToInternet)) }
+            let current = revision.withLock { $0 }
+            let summary = """
+                {"principalId":"7a6ac2d9-2904-4002-88e1-7a472365a584",
+                "account":{"id":"6f10167d-4b3d-4dd4-8de3-100000000020","name":"Conta pessoal"},
+                "legacyAccounts":[],"status":"available","revision":"\(current)","balanceMinor":"1000",
+                "asOf":"2026-01-01T12:01:00.000000Z"}
+                """
+            let data: Data
+            switch url.path {
+            case "/mvp/intents/pending": data = Self.noPendingIntents
+            case let path where path.hasSuffix("/history"):
+                histories.withLock { $0 += 1 }
+                data = Data("{\"summary\":\(summary),\"entries\":[],\"nextCursor\":\"cursor-\(current)\"}".utf8)
+            default: data = Data(summary.utf8)
+            }
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return .response(response, data)
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+
+        let (session, service) = makeService(baseURL)
+        let model = MvpAccountViewModel(service: service, session: session)
+        await model.load()
+        #expect(model.nextCursor == "cursor-1")
+        await model.load(keepSelection: true, foreground: true)
+        #expect(histories.withLock { $0 } == 1)
+
+        offline.withLock { $0 = true }
+        await model.load(keepSelection: true, foreground: true)
+        guard case let .loaded(previous) = model.state else {
+            Issue.record("The last authenticated summary disappeared on a network failure.")
+            return
+        }
+        #expect(previous.revision == "1")
+        #expect(model.nextCursor == "cursor-1")
+        #expect(model.refreshFailed)
+        #expect(!model.canWrite)
+
+        offline.withLock { $0 = false }
+        revision.withLock { $0 = "2" }
+        await model.load(keepSelection: true, foreground: true)
+        #expect(histories.withLock { $0 } == 2)
+        #expect(model.nextCursor == "cursor-2")
+        #expect(!model.refreshFailed)
+        #expect(model.canWrite)
+    }
+
+    @Test
     func accountLoadSendsCivilHistoryFiltersInTheAccountZone() async throws {
         let baseURL = URL(string: "https://mvp-history.unit.test")!
         let accountID = UUID(uuidString: "6f10167d-4b3d-4dd4-8de3-100000000001")!

@@ -1,11 +1,70 @@
 import Foundation
 import Synchronization
 import Testing
+import Security
 @testable import Lenver
 
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AuthenticationTests {
     private let baseURL = URL(string: "https://authentication.unit.test/api")!
+
+    @Test
+    func keychainReinstallPersistencePhase() async throws {
+        guard let phase = ProcessInfo.processInfo.environment["LENVER_KEYCHAIN_REINSTALL_PHASE"] else {
+            return
+        }
+        let service = "com.ferrari.lenver.identity-reinstall-test"
+        let store = KeychainCredentialStore(service: service)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "session",
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        func keychainItemExists() -> Bool {
+            SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+        }
+
+        switch phase {
+        case "seed":
+            try await store.delete()
+            let tokens = AuthTokens(
+                accessToken: "synthetic-reinstall-access",
+                refreshToken: "synthetic-reinstall-refresh",
+                tokenType: "Bearer",
+                expiresIn: 900
+            )
+            try await store.save(tokens)
+            #expect(keychainItemExists())
+            #expect(try await store.load()?.accessToken == tokens.accessToken)
+        case "verify":
+            #expect(keychainItemExists())
+            #expect(try await store.load() == nil)
+            try await store.delete()
+            #expect(!keychainItemExists())
+        default:
+            Issue.record("Unknown Keychain reinstall phase")
+        }
+    }
+
+    @Test
+    func keychainRequiresTheInstallationThatSavedTheSession() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appending(path: "first", directoryHint: .isDirectory)
+        let second = root.appending(path: "second", directoryHint: .isDirectory)
+        let service = "com.ferrari.lenver.session-test.\(UUID())"
+        let original = KeychainCredentialStore(service: service, root: first)
+        let tokens = AuthTokens(accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
+                                tokenType: "Bearer", expiresIn: 900)
+        try await original.save(tokens)
+        let sameInstallation = KeychainCredentialStore(service: service, root: first)
+        let reinstalled = KeychainCredentialStore(service: service, root: second)
+        #expect(try await sameInstallation.load()?.accessToken == tokens.accessToken)
+        #expect(try await reinstalled.load() == nil)
+        try await original.delete()
+        #expect(try await sameInstallation.load() == nil)
+    }
 
     @MainActor
     @Test
@@ -22,6 +81,24 @@ struct AuthenticationTests {
 
         #expect(model.state == .failure(.invalidNewPassword))
         #expect(await service.registerCalls == 0)
+    }
+
+    @MainActor
+    @Test
+    func duplicateRegistrationUsesGenericFeedback() async {
+        let service = ControlledAuthenticationService()
+        await service.failRegistration(.request(.http(statusCode: 409, message: "Email already exists")))
+        let model = AuthenticationViewModel(
+            session: AuthenticationSession(service: service, credentialStore: ControlledCredentialStore()),
+            appleProvider: AppleAuthorizationProvider()
+        )
+        model.email = "person@example.test"
+        model.password = String(repeating: "a", count: 12)
+
+        await model.register()
+
+        #expect(model.state == .failure(.registrationRejected))
+        #expect(await service.registerCalls == 1)
     }
 
     @MainActor
@@ -471,8 +548,10 @@ private actor ControlledAuthenticationServiceState {
     private(set) var loginCalls = 0
     private(set) var registerCalls = 0
     private var loginFails = false
+    private var registrationFailure: AuthenticationError?
 
     func failLogin() { loginFails = true }
+    func failRegistration(_ error: AuthenticationError) { registrationFailure = error }
     func login(_ credentials: AuthenticationCredentials) async throws -> AuthTokens {
         loginCalls += 1
         if loginFails { throw AuthenticationError.request(.unauthorized(messages: [])) }
@@ -480,6 +559,7 @@ private actor ControlledAuthenticationServiceState {
     }
     func register(_ credentials: AuthenticationCredentials) async throws -> AuthTokens {
         registerCalls += 1
+        if let registrationFailure { throw registrationFailure }
         return replacementTokens
     }
     func logout(refreshToken: String) async throws {}
@@ -520,6 +600,7 @@ struct ControlledAuthenticationService: AuthenticationServicing {
     }
 
     func failLogin() async { await state.failLogin() }
+    func failRegistration(_ error: AuthenticationError) async { await state.failRegistration(error) }
     func login(_ credentials: AuthenticationCredentials) async throws -> AuthTokens { try await state.login(credentials) }
     func register(_ credentials: AuthenticationCredentials) async throws -> AuthTokens { try await state.register(credentials) }
     func logout(refreshToken: String) async throws { try await state.logout(refreshToken: refreshToken) }

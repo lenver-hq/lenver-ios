@@ -4,27 +4,41 @@ import Security
 
 actor KeychainCredentialStore: CredentialStoring {
     private let service: String
+    private let root: URL
     private let account = "session"
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    init(service: String) {
+    init(service: String, root: URL = .applicationSupportDirectory) {
         self.service = service
+        self.root = root
     }
 
-    private func revocationMarker() throws -> URL {
-        let directory = try FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask,
-            appropriateFor: nil, create: true
-        )
-        let key = SHA256.hash(data: Data(service.utf8)).map { String(format: "%02x", $0) }.joined()
-        return directory.appending(path: "signed-out-\(key)")
+    private var markerKey: String {
+        SHA256.hash(data: Data(service.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private var revocationMarker: URL {
+        root.appending(path: "signed-out-\(markerKey)")
+    }
+
+    private var installationDirectory: URL {
+        root.appending(path: "SessionInstallation", directoryHint: .isDirectory)
+    }
+
+    private var installationMarker: URL {
+        installationDirectory.appending(path: markerKey)
     }
 
     func load() async throws -> AuthTokens? {
-        let marker = try revocationMarker()
         do {
-            _ = try Data(contentsOf: marker)
+            _ = try Data(contentsOf: installationMarker)
+        } catch CocoaError.fileReadNoSuchFile {
+            // A new container cannot restore a session from a previous installation.
+            return nil
+        }
+        do {
+            _ = try Data(contentsOf: revocationMarker)
             return nil
         } catch CocoaError.fileReadNoSuchFile {
             // Only an absent marker permits restoration.
@@ -74,6 +88,19 @@ actor KeychainCredentialStore: CredentialStoring {
             throw KeychainError.invalidData
         }
 
+        let needsInstallationMarker: Bool
+        do {
+            _ = try Data(contentsOf: installationMarker)
+            needsInstallationMarker = false
+        } catch CocoaError.fileReadNoSuchFile {
+            var directory = installationDirectory
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var resourceValues = URLResourceValues()
+            resourceValues.isExcludedFromBackup = true
+            try directory.setResourceValues(resourceValues)
+            needsInstallationMarker = true
+        }
+
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -102,14 +129,16 @@ actor KeychainCredentialStore: CredentialStoring {
         default:
             throw keychainError(for: addStatus)
         }
-        let marker = try revocationMarker()
-        do { try FileManager.default.removeItem(at: marker) }
+        if needsInstallationMarker {
+            try Data().write(to: installationMarker, options: [.atomic, .noFileProtection])
+        }
+        do { try FileManager.default.removeItem(at: revocationMarker) }
         catch CocoaError.fileNoSuchFile {}
     }
 
     func delete() async throws {
-        let marker = try revocationMarker()
-        try Data().write(to: marker, options: [.atomic, .noFileProtection])
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data().write(to: revocationMarker, options: [.atomic, .noFileProtection])
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import Security
 import Synchronization
 import Testing
 @testable import Lenver
@@ -103,8 +105,8 @@ struct MvpRecoveryTests {
         #expect(requests.compactMap { $0.url?.path } == [
             "/mvp/audit-authorizations", "/mvp/audited-changes", "/mvp/audited-changes/receipt", "/mvp/audited-changes/receipt"
         ])
-        try #require(requests.count == 4)
         #expect(Set(requests.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
+        try #require(requests.count == 4)
         #expect(requests[1].value(forHTTPHeaderField: "Contextual-Proof") != nil)
         #expect(requests[2...].allSatisfy { $0.value(forHTTPHeaderField: "Contextual-Proof") == nil })
     }
@@ -376,6 +378,18 @@ struct MvpRecoveryTests {
                 (protection as? String) == FileProtectionType.complete.rawValue)
 #endif
 
+        let originalBytes = try Data(contentsOf: file)
+        try JSONEncoder().encode(MvpIntent(
+            environment: intent.environment, principalID: a, accountID: a,
+            operation: .transaction, key: UUID(), body: intent.body
+        )).write(to: file, options: [.atomic, .completeFileProtection])
+        do {
+            _ = try await reopened.load(environment: intent.environment, principalID: a)
+            Issue.record("A mismatched intent file was accepted.")
+        } catch MvpIntentStore.StorageError.differentIntent {
+        }
+        try originalBytes.write(to: file, options: [.atomic, .completeFileProtection])
+
         try await reopened.remove(intent)
         #expect(try await reopened.load(environment: intent.environment, principalID: a) == nil)
     }
@@ -457,7 +471,7 @@ struct MvpRecoveryTests {
         try Data("fictitious blocked directory".utf8).write(to: fixture.root)
         await a.confirmRecovery(confirmation)
         #expect(fixture.posts.withLock { $0.isEmpty })
-        #expect(a.message?.contains("Nenhum envio foi iniciado") == true)
+        #expect(a.message == String(localized: "Não foi possível proteger a recuperação no dispositivo. Nenhum envio foi iniciado."))
         try FileManager.default.removeItem(at: fixture.root)
 
         let intent = MvpIntent(
@@ -480,8 +494,8 @@ struct MvpRecoveryTests {
         #expect(fixture.posts.withLock { $0.map { $0.url?.path } == ["/mvp/recoveries/receipt"] })
     }
 
-    @Test
-    func missingFileWithKeychainAnchorBlocksNewWritesOnlyForItsPrincipal() async throws {
+    @Test(arguments: [false, true])
+    func missingFileUsesOnlyItsOwnCompleteAnchor(legacyDigestOnly: Bool) async throws {
         let fixture = RecoveryFixture()
         defer { fixture.cleanUp() }
         fixture.install(firstFailure: .timedOut)
@@ -494,20 +508,38 @@ struct MvpRecoveryTests {
             at: fixture.root, includingPropertiesForKeys: nil
         ).first)
         let savedBytes = try Data(contentsOf: file)
+        if legacyDigestOnly {
+            let anchor: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.ferrari.lenver.mvp-intents",
+                kSecAttrAccount as String: file.lastPathComponent
+            ]
+            let digest = Data(SHA256.hash(data: savedBytes))
+            let status = SecItemUpdate(anchor as CFDictionary, [kSecValueData as String: digest] as CFDictionary)
+            try #require(status == errSecSuccess)
+        }
         try FileManager.default.removeItem(at: file)
 
         let reopened = try await fixture.model(token: "a")
         await reopened.load(recover: true)
-        #expect(!reopened.canWrite)
-        #expect(reopened.message == String(localized: "O envio protegido está indisponível. Novos envios estão bloqueados."))
+        if legacyDigestOnly {
+            #expect(!reopened.canWrite)
+            #expect(reopened.message == String(localized: "O envio protegido está indisponível. Novos envios estão bloqueados."))
+            #expect(fixture.posts.withLock { $0.map { $0.url?.path } == ["/mvp/transactions"] })
+            try savedBytes.write(to: file, options: [.atomic, .completeFileProtection])
+            await reopened.load(recover: true)
+        }
+        #expect(reopened.confirmedID == RecoveryFixture.transactionID)
+        #expect(try Data(contentsOf: file) == savedBytes)
         let otherHolder = try await fixture.model(token: "b")
         await otherHolder.load(recover: true)
         #expect(otherHolder.canWrite)
-        #expect(fixture.posts.withLock { $0.map { $0.url?.path } == ["/mvp/transactions"] })
-
-        try savedBytes.write(to: file, options: [.atomic, .completeFileProtection])
-        await reopened.load(recover: true)
-        #expect(reopened.confirmedID == RecoveryFixture.transactionID)
+        let requests = fixture.posts.withLock { $0 }
+        #expect(requests.map { $0.url?.path } == ["/mvp/transactions", "/mvp/transactions/receipt"])
+        #expect(requests.first?.value(forHTTPHeaderField: "Idempotency-Key") ==
+                requests.last?.value(forHTTPHeaderField: "Idempotency-Key"))
+        #expect(requests.first?.httpBody == requests.last?.httpBody)
+        await reopened.acknowledgeReceipt()
     }
 
     @Test

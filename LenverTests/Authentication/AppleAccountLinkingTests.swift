@@ -504,6 +504,43 @@ struct AppleAccountLinkingTests {
         #expect(restoredAfterCommit.pendingMethodIntent == nil)
     }
 
+    @Test
+    func temporaryIdentityFailureRetainsOnlyTheCurrentSessionAuthorization() async throws {
+        let failIdentityRead = Mutex(false)
+        URLProtocolStub.install(for: baseURL) { request in
+            try #require(request.url?.path == "/api/v1/auth/session")
+            if failIdentityRead.withLock({ $0 }) {
+                return .failure(URLError(.timedOut))
+            }
+            let body = #"{"email":"first@example.test","passwordVerified":true,"hasPassword":true,"hasApple":false,"financialAccess":true,"authMethod":"password"}"#
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil, headerFields: nil
+            ))
+            return .response(response, Data(body.utf8))
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+
+        let session = AuthenticationSession(service: LinkService(), credentialStore: LinkStore(tokens: passwordTokens))
+        let client = APIClient(baseURL: baseURL, session: urlSession(), authenticationSession: session)
+        let model = AuthenticationViewModel(
+            session: session, appleProvider: LinkProvider(),
+            identityService: IdentityService(publicClient: rawClient(), sessionClient: client)
+        )
+        await model.restore()
+        #expect(model.identityStatus?.financialAccess == true)
+
+        failIdentityRead.withLock { $0 = true }
+        await model.reloadIdentity()
+        #expect(model.identityStatus?.email == "first@example.test")
+
+        try await session.login(AuthenticationCredentials(email: "replacement@example.com", password: "synthetic replacement"))
+        await model.reloadIdentity()
+        #expect(model.identityStatus == nil)
+        let currentGeneration = await session.currentGeneration()
+        #expect(await session.hasActiveSession(generation: currentGeneration))
+    }
+
     private func offeredModel() async throws -> LinkFixture {
         let service = LinkService()
         let provider = LinkProvider()

@@ -27,6 +27,9 @@
 		69912829301C4DBD0054BD5D /* Lenver.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lenver.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		69912836301C4DBE0054BD5D /* LenverTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LenverTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		69912840301C4DBE0054BD5D /* LenverUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LenverUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B11111111111111111111111 /* DeviceDevelopment.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = DeviceDevelopment.xcconfig; sourceTree = "<group>"; };
+		B22222222222222222222222 /* DeviceDevelopment-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "DeviceDevelopment-Info.plist"; sourceTree = "<group>"; };
+		B33333333333333333333333 /* DeviceDevelopment.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DeviceDevelopment.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -75,6 +78,9 @@
 		69912820301C4DBD0054BD5D = {
 			isa = PBXGroup;
 			children = (
+				B11111111111111111111111 /* DeviceDevelopment.xcconfig */,
+				B22222222222222222222222 /* DeviceDevelopment-Info.plist */,
+				B33333333333333333333333 /* DeviceDevelopment.entitlements */,
 				6991282B301C4DBD0054BD5D /* Lenver */,
 				69912839301C4DBE0054BD5D /* LenverTests */,
 				69912843301C4DBE0054BD5D /* LenverUITests */,
@@ -684,6 +690,58 @@
 			};
 			name = StagingRelease;
 		};
+		C11111111111111111111111 /* DeviceDevelopment */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited) LENVER_DEVICE_DEVELOPMENT";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = DeviceDevelopment;
+		};
+		C22222222222222222222222 /* DeviceDevelopment */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = B11111111111111111111111 /* DeviceDevelopment.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = DeviceDevelopment.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4QUZ84UWG2;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "DeviceDevelopment-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Lenver DeviceDevelopment";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ferrari.lenver.device-development;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG LENVER_DEVICE_DEVELOPMENT";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = DeviceDevelopment;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -693,6 +751,7 @@
 				69912848301C4DBE0054BD5D /* Debug */,
 				69912849301C4DBE0054BD5D /* Release */,
 				A11111111111111111111111 /* StagingRelease */,
+				C11111111111111111111111 /* DeviceDevelopment */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -703,6 +762,7 @@
 				6991284B301C4DBE0054BD5D /* Debug */,
 				6991284C301C4DBE0054BD5D /* Release */,
 				A22222222222222222222222 /* StagingRelease */,
+				C22222222222222222222222 /* DeviceDevelopment */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -65,6 +65,7 @@ struct MvpCheckView: View {
                     Text(LocalizedStringKey(message)).accessibilityIdentifier("mvp.check.message")
                 }
             }
+            .privacySensitive()
             .navigationTitle("Conferir saldo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

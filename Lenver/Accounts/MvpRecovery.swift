@@ -118,6 +118,26 @@ nonisolated struct MvpRecoveryTarget: Decodable, Sendable {
 }
 
 nonisolated enum MvpRecoveryTime {
+    static func occurrenceDayLabel(_ day: String, in zone: TimeZone, locale: Locale = LenverLocale.selected) -> String {
+        guard day.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return day }
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return day }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = zone
+        var components = DateComponents()
+        components.year = parts[0]
+        components.month = parts[1]
+        components.day = parts[2]
+        components.hour = 12
+        guard let date = calendar.date(from: components) else { return day }
+        let parsed = calendar.dateComponents([.year, .month, .day], from: date)
+        guard parsed.year == parts[0], parsed.month == parts[1], parsed.day == parts[2] else { return day }
+
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, timeZone: zone))
+    }
+
     static func day(_ date: Date, in zone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone

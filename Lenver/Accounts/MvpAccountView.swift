@@ -15,6 +15,9 @@ struct MvpAccountView: View {
     @State private var isOpening = false
     @State private var checkBase: MvpAccountSummary.Base?
     @State private var selectedTab = 0
+    @State private var movementsPath: [UUID] = []
+    @State private var enteredBackground = false
+    @State private var foregroundRefreshID = 0
     @FocusState private var amountFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -107,9 +110,21 @@ struct MvpAccountView: View {
                 .concealWhenInactive()
             }
         }
-        .task(id: scenePhase) {
-            guard scenePhase == .active, viewModel.transactionForm == nil, checkBase == nil else { return }
+        .task {
             await viewModel.load(recover: true, keepSelection: true)
+        }
+        .task(id: foregroundRefreshID) {
+            guard foregroundRefreshID > 0, scenePhase == .active,
+                  viewModel.transactionForm == nil, checkBase == nil else { return }
+            await viewModel.load(recover: true, keepSelection: true, foreground: true)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                enteredBackground = true
+            } else if phase == .active, enteredBackground {
+                enteredBackground = false
+                foregroundRefreshID += 1
+            }
         }
         .onChange(of: viewModel.message) { _, message in
             if let message { UIAccessibility.post(notification: .announcement, argument: message) }
@@ -134,6 +149,7 @@ struct MvpAccountView: View {
 
     private var home: some View {
         Form {
+            refreshFailure
             switch viewModel.state {
             case .loading:
                 ProgressView("Consultando conta…")
@@ -150,12 +166,13 @@ struct MvpAccountView: View {
             case let .loaded(summary):
                 accountContent(summary)
                 if let base = summary.base, let accountID = summary.account?.id {
-                    baseTools(base, accountID: accountID, suspended: summary.baseSuspended == true)
+                    baseTools(base, summary: summary, accountID: accountID, suspended: summary.baseSuspended == true)
                 }
                 if summary.account != nil { recentMovements(summary: summary) }
             }
             submissionStatus
         }
+        .privacySensitive()
         .navigationTitle("Início")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -177,8 +194,9 @@ struct MvpAccountView: View {
     }
 
     private var movements: some View {
-        NavigationStack {
+        NavigationStack(path: $movementsPath) {
             Form {
+                refreshFailure
                 if case let .loaded(summary) = viewModel.state, summary.account != nil {
                     historyFilters(summary: summary)
                     if let historyMessage = viewModel.historyMessage {
@@ -200,16 +218,14 @@ struct MvpAccountView: View {
                     ForEach(historyGroups(summary: summary)) { group in
                         Section(group.title) {
                             ForEach(group.entries) { entry in
-                                NavigationLink {
-                                    movementDetail(entry, summary: summary)
-                                } label: {
+                                NavigationLink(value: entry.id) {
                                     historyRow(entry, zone: referenceZone(summary))
                                 }
                                 .accessibilityIdentifier("mvp.history.entry")
                             }
                         }
                     }
-                    if viewModel.historyLoading {
+                    if viewModel.historyLoading && viewModel.entries.isEmpty {
                         ProgressView("Consultando movimentações…")
                     }
                     if viewModel.nextCursor != nil {
@@ -220,7 +236,16 @@ struct MvpAccountView: View {
                     stateMessage
                 }
             }
+            .privacySensitive()
             .navigationTitle("Movimentações")
+            .navigationDestination(for: UUID.self) { entryID in
+                if case let .loaded(summary) = viewModel.state,
+                   let entry = viewModel.entries.first(where: { $0.id == entryID }) {
+                    movementDetail(entry, summary: summary)
+                } else {
+                    ContentUnavailableView("Movimentação indisponível", systemImage: "list.bullet")
+                }
+            }
             .scrollDismissesKeyboard(.immediately)
             .task(id: "\(viewModel.historyFilterKey)|\(currentReferenceZone.identifier)") {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
@@ -231,23 +256,37 @@ struct MvpAccountView: View {
         }
     }
 
+    @ViewBuilder
+    private var refreshFailure: some View {
+        if viewModel.refreshFailed {
+            Section {
+                Label("Não foi possível consultar sua conta.", systemImage: "exclamationmark.circle")
+                reloadButton
+            }
+        }
+    }
+
     private var review: some View {
         NavigationStack {
             Group {
                 if case let .loaded(summary) = viewModel.state,
                    let accountID = summary.account?.id {
-                    MvpChecksView(model: viewModel, accountID: accountID)
-                        .toolbar {
-                            if summary.status == .available, let base = summary.base {
-                                ToolbarItem(placement: .primaryAction) {
-                                    Button("Conferir saldo", systemImage: "plus") {
-                                        viewModel.editCheck()
-                                        checkBase = base
-                                    }
-                                    .disabled(!viewModel.canWrite)
+                    MvpChecksView(
+                        model: viewModel, principalID: summary.principalId,
+                        accountID: accountID, accountRevision: summary.revision
+                    )
+                    .id("\(summary.principalId.uuidString)-\(accountID.uuidString)")
+                    .toolbar {
+                        if summary.status == .available, let base = summary.base {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button("Conferir saldo", systemImage: "plus") {
+                                    viewModel.editCheck()
+                                    checkBase = base
                                 }
+                                .disabled(!viewModel.canWrite)
                             }
                         }
+                    }
                 } else {
                     Form { stateMessage }
                         .navigationTitle("Conferências")
@@ -353,7 +392,11 @@ struct MvpAccountView: View {
                 }
                 if let accountID = summary.account?.id {
                     NavigationLink("Conferências e pendências") {
-                        MvpChecksView(model: viewModel, accountID: accountID)
+                        MvpChecksView(
+                            model: viewModel, principalID: summary.principalId,
+                            accountID: accountID, accountRevision: summary.revision
+                        )
+                        .id("\(summary.principalId.uuidString)-\(accountID.uuidString)")
                     }
                     .accessibilityIdentifier("mvp.checks.open")
                 }
@@ -365,7 +408,9 @@ struct MvpAccountView: View {
         Button("Tentar novamente") { Task { await viewModel.load(recover: true, keepSelection: true) } }
     }
 
-    private func baseTools(_ base: MvpAccountSummary.Base, accountID: UUID, suspended: Bool) -> some View {
+    private func baseTools(
+        _ base: MvpAccountSummary.Base, summary: MvpAccountSummary, accountID: UUID, suspended: Bool
+    ) -> some View {
         let referenceZone = TimeZone(identifier: base.referenceZone) ?? zone
         return Section(suspended ? "Base em revisão" : "Base confirmada") {
             if !suspended && !viewModel.hasPendingBaseChange {
@@ -374,7 +419,11 @@ struct MvpAccountView: View {
             }
             if suspended {
                 NavigationLink("Conferências e pendências") {
-                    MvpChecksView(model: viewModel, accountID: accountID)
+                    MvpChecksView(
+                        model: viewModel, principalID: summary.principalId,
+                        accountID: accountID, accountRevision: summary.revision
+                    )
+                    .id("\(summary.principalId.uuidString)-\(accountID.uuidString)")
                 }
                 .accessibilityIdentifier("mvp.checks.open")
             }
@@ -410,7 +459,7 @@ struct MvpAccountView: View {
                     if viewModel.busy {
                         ProgressView("Consultando confirmação do envio…")
                     } else {
-                        Text(viewModel.message ?? "Envio pendente de confirmação.")
+                        Text(viewModel.message ?? String(localized: "Envio pendente de confirmação."))
                             .accessibilityIdentifier("mvp.intent.pending")
                         Button("Consultar envio") { Task { await viewModel.consultPendingOutcome() } }
                             .accessibilityIdentifier("mvp.intent.retry")
@@ -458,7 +507,11 @@ struct MvpAccountView: View {
     private func recentMovements(summary: MvpAccountSummary) -> some View {
         Section("Movimentações recentes") {
             if !viewModel.recentHistoryAvailable {
-                Text("Movimentações recentes indisponíveis. Atualize para consultar.")
+                if viewModel.historyLoading {
+                    ProgressView("Consultando movimentações…")
+                } else {
+                    Text("Movimentações recentes indisponíveis. Atualize para consultar.")
+                }
             } else if viewModel.recentEntries.isEmpty {
                 Text("Nenhuma movimentação registrada.")
             }
@@ -476,7 +529,10 @@ struct MvpAccountView: View {
                     .accessibilityIdentifier("mvp.home.recentMovement")
                 }
             }
-            Button("Ver todas as movimentações") { selectedTab = 1 }
+            Button("Ver todas as movimentações") {
+                movementsPath.removeAll()
+                selectedTab = 1
+            }
                 .accessibilityIdentifier("mvp.history.open")
         }
     }
@@ -625,7 +681,8 @@ struct MvpAccountView: View {
                 : MvpAccountViewModel.money("-\(entry.amountMinor)"))
                 .monospacedDigit()
             if let day = entry.occurrenceDay {
-                Text("Dia \(day), sem hora informada")
+                let localizedDay = MvpRecoveryTime.occurrenceDayLabel(day, in: zone, locale: locale)
+                Text("Dia \(localizedDay), sem hora informada")
             } else if let occurredAt = entry.occurredAt {
                 Text(dateLabel(occurredAt.date, in: zone))
             }

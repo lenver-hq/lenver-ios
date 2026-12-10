@@ -14,6 +14,63 @@ final class LenverUITests: XCTestCase {
     }
 
     @MainActor
+    func testRecoverPasswordFollowsThePasswordField() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-staging", "-identity-v1", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+        ]
+        app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://password-recovery-\(UUID()).example.invalid"
+        app.launch()
+
+        let password = app.secureTextFields["Password"]
+        let recovery = app.buttons["Recover password"]
+        let submit = app.buttons["authentication.submit"]
+        XCTAssertTrue(password.waitForExistence(timeout: 8))
+        XCTAssertTrue(recovery.waitForExistence(timeout: 8))
+        XCTAssertTrue(submit.exists)
+        XCTAssertGreaterThan(recovery.frame.minY, password.frame.maxY)
+        XCTAssertLessThanOrEqual(recovery.frame.maxY, submit.frame.minY)
+    }
+
+    @MainActor
+    func testOccurrenceDatePickerFitsAtAccessibilityXXXL() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ui-testing-authenticated", "-ui-testing-occurrence-date",
+            "-AppleLanguages", "(pt-BR)", "-AppleLocale", "pt_BR",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+        ]
+        app.launch()
+
+        let datePicker = app.descendants(matching: .any)
+            .matching(identifier: "createTransaction.occurrence").firstMatch
+        XCTAssertTrue(datePicker.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !datePicker.isHittable { app.swipeUp() }
+        XCTAssertTrue(datePicker.isHittable)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Occurrence date picker at XXXL"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(app.staticTexts["createTransaction.occurrence.title"].exists)
+        XCTAssertGreaterThanOrEqual(datePicker.frame.minX, app.frame.minX)
+        XCTAssertLessThanOrEqual(datePicker.frame.maxX, app.frame.maxX)
+    }
+
+    @MainActor
+    func testAuthenticatedContentSurvivesMomentaryBackgroundInterruption() throws {
+        let app = makeAuthenticatedApp()
+        app.launch()
+
+        let navigationBar = app.navigationBars["Create Transaction"]
+        XCTAssertTrue(navigationBar.waitForExistence(timeout: 8))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+
+        XCTAssertTrue(navigationBar.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["createTransaction.submit"].exists)
+    }
+
+    @MainActor
     func testCreateTransactionFormAndKeyboardDismissal() throws {
         let app = makeAuthenticatedApp()
         app.launch()

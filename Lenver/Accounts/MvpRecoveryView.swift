@@ -44,11 +44,14 @@ struct MvpRecoveryView: View {
         let instant: Date?
         let day: String?
 
-        var title: String { description ?? "Despesa sem descrição" }
+        var title: String { description ?? String(localized: "Despesa sem descrição") }
 
         func occurrence(in zone: TimeZone) -> String {
-            if let day { return "Dia \(day), sem hora informada" }
-            guard let instant else { return "Data indisponível" }
+            if let day {
+                let localizedDay = MvpRecoveryTime.occurrenceDayLabel(day, in: zone)
+                return String(localized: "Dia \(localizedDay), sem hora informada")
+            }
+            guard let instant else { return String(localized: "Data indisponível") }
             var format = Date.FormatStyle(date: .abbreviated, time: .standard, locale: LenverLocale.selected)
             format.timeZone = zone
             return "\(instant.formatted(format)) (\(MvpRecoveryTime.offset(instant, in: zone)))"
@@ -80,6 +83,7 @@ struct MvpRecoveryView: View {
                 investigationSections
             }
         }
+        .privacySensitive()
         .navigationTitle("Investigar divergência")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(model.busy && finalReview != nil && receipt == nil)
@@ -122,7 +126,7 @@ struct MvpRecoveryView: View {
         }
         if model.hasPendingRecovery {
             Section("Envio pendente") {
-                Text(model.message ?? "Aguardando confirmação do envio.")
+                Text(model.message ?? String(localized: "Aguardando confirmação do envio."))
                     .accessibilityIdentifier("mvp.recovery.pending")
             }
         } else if let finalReview {
@@ -189,7 +193,7 @@ struct MvpRecoveryView: View {
                 LabeledContent("Ocorrência", value: Movement(id: entry.id, amount: review.input.amountMinor,
                                                             description: nil, instant: instant, day: nil).occurrence(in: zone))
             } else {
-                LabeledContent("Ocorrência", value: "Dia \(review.input.day), sem hora informada")
+                LabeledContent("Ocorrência", value: String(localized: "Dia \(MvpRecoveryTime.occurrenceDayLabel(review.input.day, in: zone)), sem hora informada"))
             }
             if let description = review.input.description {
                 LabeledContent("Descrição", value: description)
@@ -317,7 +321,7 @@ struct MvpRecoveryView: View {
                 .environment(\.timeZone, zone)
             }
         } else {
-            LabeledContent("Ocorrência informada", value: "Dia \(input.day), sem hora informada")
+            LabeledContent("Ocorrência informada", value: String(localized: "Dia \(MvpRecoveryTime.occurrenceDayLabel(input.day, in: zone)), sem hora informada"))
         }
         if let description = input.description {
             LabeledContent("Descrição informada", value: description)
@@ -336,20 +340,22 @@ struct MvpRecoveryView: View {
         guard !loading else { return }
         error = nil
         guard let minor = MvpAccountViewModel.parseMinor(amount), (1...999_999_999).contains(minor) else {
-            error = "Informe um valor positivo em reais com até duas casas decimais."
+            error = String(localized: "Informe um valor positivo em reais com até duas casas decimais.")
             return
         }
         let clock = time.trimmingCharacters(in: .whitespacesAndNewlines)
         let instants = MvpRecoveryTime.instants(for: clock, on: day, in: zone)
         let instant = instants.count == 1 ? instants.first : repeatedInstant
         guard clock.isEmpty || instant != nil else {
-            error = instants.isEmpty ? "Confira a hora informada para esse dia." : "Escolha qual ocorrência da hora você identificou."
+            error = instants.isEmpty
+                ? String(localized: "Confira a hora informada para esse dia.")
+                : String(localized: "Escolha qual ocorrência da hora você identificou.")
             return
         }
         let source = externalSource.trimmingCharacters(in: .whitespacesAndNewlines)
         let reference = externalReference.trimmingCharacters(in: .whitespacesAndNewlines)
         guard source.isEmpty == reference.isEmpty else {
-            error = "Informe a origem e o identificador externo juntos."
+            error = String(localized: "Informe a origem e o identificador externo juntos.")
             return
         }
         let input = MvpRecoveryInput(
@@ -367,16 +373,16 @@ struct MvpRecoveryView: View {
         } catch is CancellationError {
             return
         } catch APIError.badRequest {
-            error = "Confira os dados e, se informada, a origem da referência externa."
+            error = String(localized: "Confira os dados e, se informada, a origem da referência externa.")
         } catch {
-            self.error = "Não foi possível consultar possíveis lançamentos. Tente novamente."
+            self.error = String(localized: "Não foi possível consultar possíveis lançamentos. Tente novamente.")
         }
     }
 
     private func reviewDecision(_ action: MvpRecoveryConfirmation.Action) async {
         guard let review, canConfirm else { return }
         if action == .link && selected == nil {
-            error = "Escolha uma movimentação para vincular."
+            error = String(localized: "Escolha uma movimentação para vincular.")
             return
         }
         loading = true
@@ -391,7 +397,7 @@ struct MvpRecoveryView: View {
                 evidence: evidence
             ))
             guard let previewToken = preview.previewToken, !previewToken.isEmpty else {
-                error = "A decisão deixou de ser elegível nesta revisão. Atualize a consulta antes de continuar."
+                error = String(localized: "A decisão deixou de ser elegível nesta revisão. Atualize a consulta antes de continuar.")
                 self.review = nil
                 selected = nil
                 return
@@ -401,7 +407,7 @@ struct MvpRecoveryView: View {
                          instant: candidate.occurredAt?.date, day: candidate.occurrenceDay)
             }
             guard action != .link || movement?.id == selected?.id else {
-                error = "A movimentação mudou. Escolha novamente e revise os dados atualizados."
+                error = String(localized: "A movimentação mudou. Escolha novamente e revise os dados atualizados.")
                 self.review = nil
                 selected = nil
                 return
@@ -411,15 +417,15 @@ struct MvpRecoveryView: View {
         } catch is CancellationError {
             return
         } catch APIError.mvpConflict(code: "MOVEMENT_INELIGIBLE") {
-            error = "A movimentação não pode mais ser vinculada a esta conferência. Consulte o histórico atualizado."
+            error = String(localized: "A movimentação não pode mais ser vinculada a esta conferência. Consulte o histórico atualizado.")
             self.review = nil
             selected = nil
         } catch APIError.mvpConflict(code: "EXTERNAL_REFERENCE_CONFLICT") {
-            error = "A referência identifica outra despesa ou conferência. Revise os dados informados."
+            error = String(localized: "A referência identifica outra despesa ou conferência. Revise os dados informados.")
             self.review = nil
             selected = nil
         } catch {
-            self.error = "Não foi possível revisar esta decisão. Atualize os dados e tente novamente."
+            self.error = String(localized: "Não foi possível revisar esta decisão. Atualize os dados e tente novamente.")
         }
     }
 
@@ -445,9 +451,9 @@ struct MvpRecoveryView: View {
     private func dateMessage(_ status: MvpRecoveryPreview.DateStatus) -> String? {
         switch status {
         case .eligible: nil
-        case .timeRequired: "A hora pode mudar a cobertura ou o saldo em uma conferência. Informe a hora ou adie a decisão."
-        case .outsideCoverage: "A data informada está fora da cobertura da conta."
-        case .afterCheck: "A despesa precisa ter ocorrido até o corte desta conferência."
+        case .timeRequired: String(localized: "A hora pode mudar a cobertura ou o saldo em uma conferência. Informe a hora ou adie a decisão.")
+        case .outsideCoverage: String(localized: "A data informada está fora da cobertura da conta.")
+        case .afterCheck: String(localized: "A despesa precisa ter ocorrido até o corte desta conferência.")
         }
     }
 }
@@ -502,6 +508,7 @@ private struct MvpRecoveryHistory: View {
                     Text("Nenhuma despesa no histórico para o corte da conferência.")
                 }
             }
+            .privacySensitive()
             .navigationTitle("Histórico de despesas")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -528,9 +535,9 @@ private struct MvpRecoveryHistory: View {
         } catch is CancellationError {
             return
         } catch APIError.mvpConflict(code: "STALE_REVISION") {
-            error = "O histórico mudou. Feche esta tela e busque os lançamentos novamente."
+            error = String(localized: "O histórico mudou. Feche esta tela e busque os lançamentos novamente.")
         } catch {
-            self.error = "Não foi possível consultar o histórico."
+            self.error = String(localized: "Não foi possível consultar o histórico.")
         }
     }
 }

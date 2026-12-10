@@ -281,15 +281,78 @@ final class MvpAccountIntegrationTests: XCTestCase {
             return title.minY >= app.navigationBars["Lançamento"].frame.maxY && title.maxY <= bottom
         }
 
-        // Form materializes its sections as they scroll into view.
-        for _ in 0..<4 {
-            if originalIsVisible() { break }
-            app.swipeUp()
+        // Small scroll steps keep a newly materialized heading from passing behind the navigation bar.
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.39))
+        for _ in 0..<8 where !originalIsVisible() {
+            lower.press(forDuration: 0.1, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
         }
         attachV234State(app, named: "Detalhe após procurar Registro original")
         XCTAssertTrue(originalIsVisible(), "Registro original precisa estar inteiro na área visível")
         try auditV23Accessibility(app)
     }
+
+    @MainActor
+    func testMovementDetailSurvivesTabSwitchAndBackground() throws {
+        let app = try launchV234Fixture(standardTextSize: true)
+        let homeTab = app.buttons.matching(identifier: "mvp.tab.home").firstMatch
+        let movementsTab = app.buttons.matching(identifier: "mvp.tab.movements").firstMatch
+        tap(movementsTab)
+        let expense = v234Expense(app)
+        show(app, expense)
+        tap(expense)
+        let detail = app.staticTexts["mvp.history.canonicalID"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
+        tap(homeTab)
+        tap(movementsTab)
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
+        attachScreen(app, named: "Movement detail after returning to the app")
+
+        tap(homeTab)
+        let allMovements = app.buttons["mvp.history.open"]
+        show(app, allMovements)
+        tap(allMovements)
+        XCTAssertTrue(app.navigationBars["Movimentações"].waitForExistence(timeout: 8))
+        XCTAssertFalse(detail.exists)
+        app.swipeDown()
+        XCTAssertTrue(app.textFields["mvp.history.search"].waitForExistence(timeout: 8))
+    }
+
+#if compiler(>=6.4)
+    @MainActor
+    func testVoiceOverReadsMovementDescriptionAndAmount() throws {
+        guard #available(iOS 27.0, *) else {
+            throw XCTSkip("VoiceOver automation requires iOS 27.")
+        }
+        let app = try launchV234Fixture(standardTextSize: true)
+        openV234History(app)
+        let expense = v234Expense(app)
+        show(app, expense)
+        tap(expense)
+        XCTAssertTrue(app.staticTexts["mvp.history.canonicalID"].waitForExistence(timeout: 10))
+
+        let service = XCUIDevice.shared.voiceOverService
+        try service.enable()
+        defer { try? service.disable() }
+        var descriptions: [String] = []
+        for _ in 0..<24 {
+            descriptions.append(try service.moveForward().utterance)
+            if descriptions.contains(where: { $0.localizedCaseInsensitiveContains("Padaria V234") }),
+               descriptions.contains(where: { $0.localizedCaseInsensitiveContains("despesa") && $0.contains("55") }) {
+                break
+            }
+        }
+        let evidence = XCTAttachment(string: descriptions.joined(separator: "\n"))
+        evidence.name = "VoiceOver no detalhe da movimentação"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        XCTAssertTrue(descriptions.contains { $0.localizedCaseInsensitiveContains("Padaria V234") })
+        XCTAssertTrue(descriptions.contains { $0.localizedCaseInsensitiveContains("despesa") && $0.contains("55") })
+    }
+#endif
 
     @MainActor
     func testV3SemanticNavigationPreservesFiltersAgainstLoopbackAPI() throws {
@@ -352,6 +415,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
     func testV3S02PreservesBalanceAgainstLoopbackAPI() throws {
         let app = try launchV234Fixture()
         let balance = app.staticTexts["mvp.account.balance"]
+        show(app, balance, swipeLimit: 8)
         waitForLabel(balance, "R$\u{00A0}845,00")
         let checkBalance = app.buttons["Conferir saldo"].firstMatch
         show(app, checkBalance)
@@ -432,6 +496,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         let balance = app.staticTexts["mvp.account.balance"]
         openV234Account(app)
         register(app, amountDigits: "5500", description: "Padaria V234", verifyV234Receipt: true)
+        show(app, balance, swipeLimit: 8)
         waitForLabel(balance, "R$\u{00A0}845,00")
         attachScreen(app, named: "Saldo após Concluir")
     }
@@ -444,6 +509,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
             throw XCTSkip("Requires a fresh synthetic holder on a disposable loopback API.")
         }
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["-local-identity"]
         configureAppLocale(app, language: "pt-BR", region: "pt_BR")
@@ -453,11 +519,11 @@ final class MvpAccountIntegrationTests: XCTestCase {
         app.launchEnvironment["LENVER_LOCAL_IDENTITY_PORT"] = port
         app.launchEnvironment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] = "1"
         app.launch()
-        if app.buttons["identity.open"].waitForExistence(timeout: 2) {
-            tap(app.buttons["identity.open"])
-            tap(app.buttons["Sair"].firstMatch)
-            tap(app.sheets.buttons["Sair"].firstMatch)
-        }
+        signOutOfExistingIdentitySession(app)
+        let submit = app.buttons["authentication.submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 15), "The financial fixture must start signed out.")
+        XCTAssertFalse(app.buttons["identity.open"].exists)
+        XCTAssertFalse(app.staticTexts["mvp.account.balance"].exists)
         tap(app.textFields["E-mail"])
         app.textFields["E-mail"].typeText(email)
         tap(app.secureTextFields["Senha"])
@@ -480,6 +546,12 @@ final class MvpAccountIntegrationTests: XCTestCase {
         let confirmOpening = app.buttons["Confirmar abertura"]
         show(app, confirmOpening)
         tap(confirmOpening)
+        let receipt = app.buttons["mvp.intent.acknowledge"]
+        show(app, receipt, swipeLimit: 8)
+        tap(receipt)
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: 10))
+        for _ in 0..<8 where !balance.exists { app.swipeDown() }
+        show(app, balance, swipeLimit: 8)
         waitForLabel(balance, "R$\u{00A0}900,00")
     }
 
@@ -926,7 +998,8 @@ final class MvpAccountIntegrationTests: XCTestCase {
         assertI4Version(app, title: "Hora registrada", amount: "R$ 18,00", reason: reason)
         show(app, app.staticTexts["Dia 2026-11-18, sem hora informada"])
         let displayedMovement = app.staticTexts["mvp.history.canonicalID"]
-        show(app, displayedMovement)
+        for _ in 0..<6 where !displayedMovement.isHittable { app.swipeDown() }
+        XCTAssertTrue(displayedMovement.isHittable)
         XCTAssertEqual(try XCTUnwrap(UUID(uuidString: displayedMovement.label)), movementID)
         let recordedTime = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "7:10:00")).firstMatch
         show(app, recordedTime)
@@ -2424,6 +2497,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
                 let receiptAmount = receipt.descendants(matching: .any).matching(
                     NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "55,00", "55,00")
                 ).firstMatch
+                show(app, receiptAmount)
                 XCTAssertTrue(receiptAmount.exists)
                 XCTAssertEqual(receiptDescription.label, description)
             }

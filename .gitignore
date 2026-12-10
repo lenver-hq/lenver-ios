@@ -30,3 +30,6 @@ fastlane/test_output/
 
 # Logs
 *.log
+
+# DeviceDevelopment local TLS configuration
+/DeviceDevelopment.local.xcconfig

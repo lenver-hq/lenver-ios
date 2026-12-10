@@ -14,9 +14,9 @@ nonisolated struct MvpBaseVersion: Decodable, Identifiable, Sendable {
 
     var title: String {
         switch action {
-        case "suspend_base": "Suspensão das cifras"
-        case "correct_base": "Base corrigida"
-        default: "Base original"
+        case "suspend_base": String(localized: "Saldo suspenso")
+        case "correct_base": String(localized: "Base corrigida")
+        default: String(localized: "Base original")
         }
     }
 }
@@ -55,6 +55,7 @@ struct MvpBaseVersionsView: View {
                 }
             }
         }
+        .privacySensitive()
         .navigationTitle("Histórico da base")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

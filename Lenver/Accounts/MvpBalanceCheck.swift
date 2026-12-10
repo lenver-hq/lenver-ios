@@ -67,11 +67,11 @@ nonisolated struct MvpCheckEntry: Decodable, Identifiable, Sendable {
 
         var title: String {
             switch self {
-            case .unavailable: "Recálculo indisponível"
-            case .open: "Divergência em aberto"
-            case .coincident: "Valores coincidentes no corte"
-            case .partiallyExplained: "Divergência parcialmente explicada"
-            case .resolved: "Resolvida por lançamentos identificados"
+            case .unavailable: String(localized: "Recálculo indisponível")
+            case .open: String(localized: "Divergência em aberto")
+            case .coincident: String(localized: "Valores coincidentes no corte")
+            case .partiallyExplained: String(localized: "Divergência parcialmente explicada")
+            case .resolved: String(localized: "Resolvida por lançamentos identificados")
             case .reopened: String(localized: "Divergência reaberta")
             case .afterNumericalMatch: String(localized: "Divergência após coincidência numérica")
             }
