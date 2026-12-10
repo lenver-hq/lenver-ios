@@ -89,16 +89,31 @@ struct CreateTransactionView: View {
                         isDisabled: isFormDisabled
                     )
                     if let occurrenceRange {
-                        DatePicker(
+                        let selection = Binding(
+                            get: { viewModel.occurrence ?? occurrenceRange.upperBound },
+                            set: { viewModel.occurrence = $0 }
+                        )
+                        let datePicker = DatePicker(
                             "Data e hora do lançamento",
-                            selection: Binding(
-                                get: { viewModel.occurrence ?? occurrenceRange.upperBound },
-                                set: { viewModel.occurrence = $0 }
-                            ),
+                            selection: selection,
                             in: occurrenceRange
                         )
                         .environment(\.timeZone, occurrenceZone ?? .current)
                         .disabled(isFormDisabled)
+                        .accessibilityIdentifier("createTransaction.occurrence")
+                        if dynamicTypeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Data e hora do lançamento")
+                                    .accessibilityIdentifier("createTransaction.occurrence.title")
+                                datePicker
+                                    .datePickerStyle(.graphical)
+                                    .labelsHidden()
+                                    .accessibilityLabel("Data e hora do lançamento")
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            datePicker
+                        }
                     }
                 }
 
@@ -116,6 +131,7 @@ struct CreateTransactionView: View {
                     }
                 }
             }
+            .privacySensitive()
             .frame(maxWidth: Self.contentMaxWidth)
             .frame(maxWidth: .infinity)
             .navigationTitle(LocalizedStringKey(onClose == nil ? "Create Transaction" : "Registrar movimentação"))

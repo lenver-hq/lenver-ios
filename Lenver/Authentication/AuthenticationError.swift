@@ -17,23 +17,23 @@ extension AuthenticationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unauthenticated:
-            "Authentication is required."
+            String(localized: "Authentication is required.")
         case .invalidTokenResponse:
-            "The authentication response was invalid."
+            String(localized: "The authentication response was invalid.")
         case .credentialsUnavailable:
-            "Saved credentials are temporarily unavailable."
+            String(localized: "Saved credentials are temporarily unavailable.")
         case .refreshFailed:
-            "Your session expired. Sign in again."
+            String(localized: "Your session expired. Sign in again.")
         case .refreshUnavailable:
-            "Authentication is temporarily unavailable."
+            String(localized: "Authentication is temporarily unavailable.")
         case .reauthenticationRequired:
-            "Please sign in again."
+            String(localized: "Please sign in again.")
         case .operationInProgress:
-            "Authentication is already in progress."
+            String(localized: "Authentication is already in progress.")
         case .accountLinkRequired:
-            "An existing account can be linked explicitly after signing in."
+            String(localized: "An existing account can be linked explicitly after signing in.")
         case .appleAuthorizationUnavailable:
-            "Sign in with Apple requires a build for this environment."
+            String(localized: "Sign in with Apple requires a build for this environment.")
         case let .request(error):
             error.errorDescription
         }

@@ -33,4 +33,65 @@ struct LenverLocaleTests {
         #expect(brazilian == "-R$ 1.234,50")
         #expect(english == "-R$1,234.50")
     }
+
+    @Test
+    func auditTermsResolveInBothSupportedLanguages() {
+        let brazilian = localizedBundle("pt-BR")
+        let english = localizedBundle("en")
+
+        #expect(brazilian?.localizedString(forKey: "Invalidar lançamento", value: nil, table: nil) == "Invalidar lançamento")
+        #expect(english?.localizedString(forKey: "Invalidar lançamento", value: nil, table: nil) == "Invalidate transaction")
+        #expect(english?.localizedString(forKey: "Divergência em aberto", value: nil, table: nil) == "Open discrepancy")
+        #expect(brazilian?.localizedString(forKey: "Amount", value: nil, table: nil) == "Valor")
+        #expect(english?.localizedString(forKey: "Amount", value: nil, table: nil) == "Amount")
+        #expect(brazilian?.localizedString(forKey: "Saldo atual", value: nil, table: nil) == "Saldo atual")
+        #expect(english?.localizedString(forKey: "Saldo atual", value: nil, table: nil) == "Current balance")
+    }
+
+    private func localizedBundle(_ language: String) -> Bundle? {
+        guard let path = Bundle.main.path(forResource: language, ofType: "lproj") else { return nil }
+        return Bundle(path: path)
+    }
+
+    @Test
+    func apiErrorsDoNotExposeRawServerMessages() {
+        let serverMessage = "Internal Server Error"
+        let serverError = APIError.server(statusCode: 500, message: serverMessage)
+        let rejectedError = APIError.badRequest(messages: [serverMessage])
+
+        #expect(serverError.localizedDescription == String(localized: "The server could not complete the request."))
+        #expect(rejectedError.localizedDescription == String(localized: "The request was rejected."))
+        #expect(serverError.localizedDescription != serverMessage)
+    }
+
+    @Test
+    func civilDayLabelsUseLanguageAndAccountTimeZone() {
+        let zone = TimeZone(identifier: "America/Sao_Paulo")!
+        let brazilian = MvpRecoveryTime.occurrenceDayLabel(
+            "2026-12-09", in: zone, locale: LenverLocale.forLanguage("pt-BR")
+        )
+        let english = MvpRecoveryTime.occurrenceDayLabel(
+            "2026-12-09", in: zone, locale: LenverLocale.forLanguage("en")
+        )
+
+        #expect(brazilian == "9 de dez. de 2026")
+        #expect(english == "Dec 9, 2026")
+        #expect(MvpRecoveryTime.occurrenceDayLabel("2026-02-30", in: zone) == "2026-02-30")
+    }
+
+    @Test
+    func retryDurationUsesLocalizedSingularAndPlural() {
+        let brazilian = LenverLocale.forLanguage("pt-BR")
+        let english = LenverLocale.forLanguage("en")
+        func format(_ seconds: Int, locale: Locale) -> String {
+            Duration.seconds(seconds).formatted(
+                .units(allowed: [.seconds], width: .wide).locale(locale)
+            )
+        }
+
+        #expect(format(1, locale: english) == "1 second")
+        #expect(format(2, locale: english) == "2 seconds")
+        #expect(format(1, locale: brazilian) == "1 segundo")
+        #expect(format(2, locale: brazilian) == "2 segundos")
+    }
 }

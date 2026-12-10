@@ -55,7 +55,11 @@ struct LenverApp: App {
                   ProcessInfo.processInfo.arguments.contains("-local-identity"),
                   ProcessInfo.processInfo.environment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] == "1" {
             session = Self.makeSession(for: environment)
-            credentialStore = LocalIdentityTestCredentialStore(endpoint: baseURL)
+            if ProcessInfo.processInfo.environment["LENVER_IDENTITY_USE_REAL_KEYCHAIN"] == "1" {
+                credentialStore = KeychainCredentialStore(service: "com.ferrari.lenver.identity-reinstall-test")
+            } else {
+                credentialStore = LocalIdentityTestCredentialStore(endpoint: baseURL)
+            }
         } else if let keychainService = environment.keychainService {
             session = Self.makeSession(for: environment)
             credentialStore = KeychainCredentialStore(
@@ -77,7 +81,9 @@ struct LenverApp: App {
             session: session
         )
         let useIdentityV1: Bool
-        if case .staging = environment {
+        if case .deviceDevelopment = environment {
+            useIdentityV1 = true
+        } else if case .staging = environment {
 #if DEBUG
             let args = ProcessInfo.processInfo.arguments
             useIdentityV1 = args.contains("-local-identity") || args.contains("-identity-v1")
@@ -125,15 +131,25 @@ struct LenverApp: App {
     private static func makeSession(for environment: AppEnvironment) -> URLSession {
         switch environment {
         case .production:
-            .shared
+            return .shared
+        case .deviceDevelopment:
+#if LENVER_DEVICE_DEVELOPMENT
+            do {
+                return try DeviceDevelopmentTrustDelegate(baseURL: environment.baseURL).makeSession()
+            } catch {
+                preconditionFailure("DeviceDevelopment trust anchor is missing or invalid")
+            }
+#else
+            preconditionFailure("Unexpected DeviceDevelopment environment")
+#endif
         case .staging:
-            URLSession(
+            return URLSession(
                 configuration: .ephemeral,
                 delegate: StagingURLSessionDelegate(),
                 delegateQueue: nil
             )
         case .uiTesting:
-            URLSession(configuration: .ephemeral)
+            return URLSession(configuration: .ephemeral)
         }
     }
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>LENVER_API_ENVIRONMENT</key>
+	<string>device-development</string>
+	<key>LENVER_API_BASE_URL</key>
+	<string>https://$(LENVER_DEVICE_DEVELOPMENT_API_HOST_PORT)</string>
+	<key>LENVER_DEVICE_DEVELOPMENT_CA</key>
+	<string>$(LENVER_DEVICE_DEVELOPMENT_CA)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Lenver DeviceDevelopment connects to its development API on your local network.</string>
+</dict>
+</plist>

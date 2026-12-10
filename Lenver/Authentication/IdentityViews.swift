@@ -1,12 +1,24 @@
 import AuthenticationServices
 import SwiftUI
 
+enum IdentityUITestValues {
+    static func value(_ field: String) -> String {
+#if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] == "1" else { return "" }
+        return environment["LENVER_IDENTITY_TEST_\(field)"] ?? ""
+#else
+        return ""
+#endif
+    }
+}
+
 struct IdentityVerificationView: View {
     let service: IdentityService
     let session: AuthenticationSession
     let model: AuthenticationViewModel
 
-    @State private var code = ""
+    @State private var code = IdentityUITestValues.value("CODE")
     @State private var work = IdentityFormWork()
 
     var body: some View {
@@ -14,7 +26,7 @@ struct IdentityVerificationView: View {
             Form {
                 if let identity = model.identityStatus {
                     Section {
-                        if let email = identity.email { Text(email) }
+                        if let email = identity.email { Text(email).privacySensitive() }
                         Text("Verify your email before accessing financial information.")
                         IdentityCodeField(code: $code)
                         Button("Confirm code") {
@@ -49,7 +61,7 @@ struct IdentityVerificationView: View {
                     Button("Sign Out", role: .destructive) { Task { await model.logout() } }
                 }
             }
-            .navigationTitle("Verify your email")
+            .navigationTitle(model.identityStatus == nil ? "Account status" : "Verify your email")
             .onDisappear { work.cancel() }
         }
     }
@@ -58,10 +70,10 @@ struct IdentityVerificationView: View {
 struct IdentityRecoveryView: View {
     let service: IdentityService
 
-    @State private var email = ""
-    @State private var code = ""
-    @State private var password = ""
-    @State private var confirmation = ""
+    @State private var email = IdentityUITestValues.value("EMAIL")
+    @State private var code = IdentityUITestValues.value("CODE")
+    @State private var password = IdentityUITestValues.value("PASSWORD")
+    @State private var confirmation = IdentityUITestValues.value("PASSWORD")
     @State private var requested = false
     @State private var finished = false
     @State private var work = IdentityFormWork()
@@ -77,6 +89,7 @@ struct IdentityRecoveryView: View {
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .privacySensitive()
                         .onChange(of: email) { _, _ in
                             requested = false
                             code = ""
@@ -93,18 +106,12 @@ struct IdentityRecoveryView: View {
                     Section {
                         Text("If your account is eligible, you’ll receive a code at its verified email.")
                         IdentityCodeField(code: $code)
-                        SecureField("New password", text: $password).textContentType(.newPassword)
-                        SecureField("Confirm new password", text: $confirmation).textContentType(.newPassword)
-                        Button("Save password") {
-                            work.run(.recoverPassword) {
-                                try await service.recover(email: IdentityValidation.normalizedEmail(email), code: code, password: password)
-                                password = ""
-                                confirmation = ""
-                                code = ""
-                                finished = true
-                            }
-                        }
-                        .disabled(!code.isIdentityCode || !password.isIdentityPassword || password != confirmation)
+                        SecureField("New password", text: $password)
+                            .textContentType(.newPassword)
+                            .privacySensitive()
+                        SecureField("Confirm new password", text: $confirmation)
+                            .textContentType(.newPassword)
+                            .privacySensitive()
                     }
                 }
             }
@@ -112,6 +119,22 @@ struct IdentityRecoveryView: View {
         }
         .disabled(work.busy)
         .navigationTitle("Recover password")
+        .toolbar {
+            if requested && !finished {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save password") {
+                        work.run(.recoverPassword) {
+                            try await service.recover(email: IdentityValidation.normalizedEmail(email), code: code, password: password)
+                            password = ""
+                            confirmation = ""
+                            code = ""
+                            finished = true
+                        }
+                    }
+                    .disabled(!code.isIdentityCode || !password.isIdentityPassword || password != confirmation)
+                }
+            }
+        }
         .onDisappear { work.cancel() }
     }
 }
@@ -131,7 +154,7 @@ struct UserIdentityView: View {
         List {
             if let status = model.identityStatus, let generation = model.identityGeneration {
                 Section("Identity") {
-                    if let email = status.email { LabeledContent("Email", value: email) }
+                    if let email = status.email { LabeledContent("Email", value: email).privacySensitive() }
                     LabeledContent {
                         Text(LocalizedStringKey(status.authMethod == "apple" ? "Apple" : "Password"))
                     } label: {
@@ -273,7 +296,10 @@ private struct IdentityPendingEmailView: View {
                 .textContentType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            SecureField("Current password", text: $password).textContentType(.password)
+                .privacySensitive()
+            SecureField("Current password", text: $password)
+                .textContentType(.password)
+                .privacySensitive()
             Button("Update email") {
                 work.run(.updateEmail) {
                     let generation = await session.currentGeneration()
@@ -330,6 +356,7 @@ private struct PasswordMethodView: View {
                     .textContentType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .privacySensitive()
                     .onChange(of: email) { _, _ in sent = false; code = "" }
             }
             if model.appleAuthorizationAvailable {
@@ -342,8 +369,12 @@ private struct PasswordMethodView: View {
 
             if sent {
                 IdentityCodeField(code: $code)
-                SecureField("New password", text: $password).textContentType(.newPassword)
-                SecureField("Confirm new password", text: $confirmation).textContentType(.newPassword)
+                SecureField("New password", text: $password)
+                    .textContentType(.newPassword)
+                    .privacySensitive()
+                SecureField("Confirm new password", text: $confirmation)
+                    .textContentType(.newPassword)
+                    .privacySensitive()
                 Button("Link email and password") {
                     let submittedEmail = IdentityValidation.normalizedEmail(email)
                     let submittedCode = code
@@ -421,7 +452,9 @@ private struct UnlinkAppleView: View {
     var body: some View {
         Form {
             Text("Confirm your Lenver password to remove Apple as a sign-in method.")
-            SecureField("Current password", text: $password).textContentType(.password)
+            SecureField("Current password", text: $password)
+                .textContentType(.password)
+                .privacySensitive()
                 .disabled(work.busy)
             Button("Unlink Apple Account", role: .destructive) {
                 let submittedPassword = password
@@ -468,9 +501,15 @@ private struct IdentityPasswordChangeView: View {
                 }
                 Button("Dismiss this request", role: .cancel) { self.pending = nil }
             } else {
-                SecureField("Current password", text: $current).textContentType(.password)
-                SecureField("New password", text: $password).textContentType(.newPassword)
-                SecureField("Confirm new password", text: $confirmation).textContentType(.newPassword)
+                SecureField("Current password", text: $current)
+                    .textContentType(.password)
+                    .privacySensitive()
+                SecureField("New password", text: $password)
+                    .textContentType(.newPassword)
+                    .privacySensitive()
+                SecureField("Confirm new password", text: $confirmation)
+                    .textContentType(.newPassword)
+                    .privacySensitive()
                 Button("Save password") { changePassword() }
                     .disabled(!IdentityValidation.isExistingPassword(current) || !IdentityValidation.isNewPassword(password) || password != confirmation)
             }
@@ -514,6 +553,7 @@ private struct IdentityCodeField: View {
             .textContentType(.oneTimeCode)
             .keyboardType(.numberPad)
             .accessibilityIdentifier("identity.code")
+            .privacySensitive()
             .onChange(of: code) { _, value in
                 code = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
             }
@@ -660,23 +700,26 @@ private enum IdentityOperation {
 
     func rateLimitedMessage(_ seconds: Int?) -> LocalizedStringResource {
         if let seconds {
+            let interval = Duration.seconds(seconds).formatted(
+                .units(allowed: [.seconds], width: .wide).locale(LenverLocale.selected)
+            )
             return switch self {
             case .recoveryRequest:
-                "If your account is eligible, wait \(seconds) seconds before requesting another recovery code."
+                "If your account is eligible, wait \(interval) before requesting another recovery code."
             case .verifyEmail:
-                "Too many email verification attempts. Try again in \(seconds) seconds."
+                "Too many email verification attempts. Try again in \(interval)."
             case .sendVerification:
-                "Too many verification code requests. Try again in \(seconds) seconds."
+                "Too many verification code requests. Try again in \(interval)."
             case .recoverPassword:
-                "Too many password recovery attempts. Try again in \(seconds) seconds."
+                "Too many password recovery attempts. Try again in \(interval)."
             case .updateEmail:
-                "Too many email change attempts. Try again in \(seconds) seconds."
+                "Too many email change attempts. Try again in \(interval)."
             case .linkApple, .requestPasswordLink, .unlinkPassword, .linkPassword, .unlinkApple:
-                "Too many sign-in method changes. Try again in \(seconds) seconds."
+                "Too many sign-in method changes. Try again in \(interval)."
             case .passwordChange, .checkPasswordChange:
-                "Too many password change requests. Try again in \(seconds) seconds."
+                "Too many password change requests. Try again in \(interval)."
             case .checkStatus:
-                "Too many status checks. Try again in \(seconds) seconds."
+                "Too many status checks. Try again in \(interval)."
             }
         }
         return switch self {

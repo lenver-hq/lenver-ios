@@ -69,6 +69,8 @@ final class AuthenticationViewModel {
         identityService: IdentityService? = nil,
         methodIntentStore: IdentityMethodIntentStore? = nil
     ) {
+        email = IdentityUITestValues.value("EMAIL")
+        password = IdentityUITestValues.value("PASSWORD")
         self.identityService = identityService
         self.methodIntentStore = methodIntentStore
         methodRecoveryReady = methodIntentStore == nil
@@ -309,6 +311,9 @@ final class AuthenticationViewModel {
                     identityStatus = nil
                     identityGeneration = nil
                     resetMethodRecovery()
+                    email = ""
+                    password = ""
+                    linkPassword = ""
                     state = .failure(.sessionExpired)
                 }
             }
@@ -326,6 +331,7 @@ final class AuthenticationViewModel {
         resetMethodRecovery()
         let operationID = UUID()
         activeOperationID = operationID
+        email = ""
         password = ""
         linkPassword = ""
         state = .unauthenticated
@@ -351,6 +357,7 @@ final class AuthenticationViewModel {
         identityStatus = nil
         identityGeneration = nil
         resetMethodRecovery()
+        email = ""
         password = ""
         linkPassword = ""
         state = .unauthenticated
@@ -480,7 +487,12 @@ final class AuthenticationViewModel {
     }
 
     private func loadIdentity(generation: Int) async {
-        guard let identityService else { return }
+        guard let identityService, await session.hasActiveSession(generation: generation) else { return }
+        if identityGeneration != generation {
+            identityStatus = nil
+            identityGeneration = nil
+            resetMethodRecovery()
+        }
         let readID = UUID()
         identityReadID = readID
         do {
@@ -493,6 +505,10 @@ final class AuthenticationViewModel {
             if status.financialAccess, status.authMethod == "password", linkingState == .passwordRequired {
                 try await requestAppleLink()
             }
+        } catch is CancellationError {
+            return
+        } catch APIError.transport, APIError.server, APIError.refreshUnavailable {
+            // Keep the last authorization for this session during a transient read.
         } catch {
             guard await session.hasActiveSession(generation: generation), identityReadID == readID else { return }
             identityStatus = nil
@@ -550,7 +566,8 @@ final class AuthenticationViewModel {
         case .request(.rateLimited(let seconds)):
             return .rateLimited(isRegistration: registering, retryAfter: seconds)
         case .unauthenticated: return .invalidCredentials
-        case .request(.unauthorized), .request(.badRequest), .request(.http(statusCode: 403, message: _)):
+        case .request(.unauthorized), .request(.badRequest), .request(.http(statusCode: 403, message: _)),
+             .request(.http(statusCode: 409, message: _)):
             return registering ? .registrationRejected : .invalidCredentials
         case .request(.transport), .request(.invalidResponse), .request(.server),
              .request(.http(statusCode: 500...599, message: _)):

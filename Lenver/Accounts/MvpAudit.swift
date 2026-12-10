@@ -17,11 +17,11 @@ nonisolated struct MvpAuditInput: Codable, Sendable {
 
         var title: String {
             switch self {
-            case .correct: "Corrigir lançamento"
-            case .invalidate: "Invalidar lançamento"
-            case .replaceCheck: "Substituir conferência"
-            case .suspendBase: "Suspender saldo e conferências"
-            case .correctBase: "Corrigir base inicial"
+            case .correct: String(localized: "Corrigir lançamento")
+            case .invalidate: String(localized: "Invalidar lançamento")
+            case .replaceCheck: String(localized: "Substituir conferência")
+            case .suspendBase: String(localized: "Suspender saldo e conferências")
+            case .correctBase: String(localized: "Corrigir base inicial")
             case .refineOccurrence: String(localized: "Informar horário do lançamento")
             case .withdrawAttribution: String(localized: "Retirar atribuição")
             case .restoreAttribution: String(localized: "Restaurar atribuição")
@@ -208,10 +208,10 @@ nonisolated struct MvpMovementVersion: Decodable, Identifiable, Sendable {
 
     var title: String {
         switch action {
-        case "correct": "Correção"
-        case "refine_occurrence": "Hora registrada"
-        case "invalidate": "Invalidação"
-        default: "Registro original"
+        case "correct": String(localized: "Correção")
+        case "refine_occurrence": String(localized: "Hora registrada")
+        case "invalidate": String(localized: "Invalidação")
+        default: String(localized: "Registro original")
         }
     }
 }
