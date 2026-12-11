@@ -83,8 +83,7 @@ struct CreateTransactionFormSections: View {
                 )
                 .foregroundStyle(.secondary)
                 .accessibilityLabel(
-                    "\(descriptionText.count) of "
-                        + "\(CreateTransactionViewModel.descriptionCharacterLimit) characters"
+                    "\(descriptionText.count) of \(CreateTransactionViewModel.descriptionCharacterLimit) characters"
                 )
                 .accessibilityIdentifier(
                     "createTransaction.descriptionCount"

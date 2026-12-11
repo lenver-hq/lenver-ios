@@ -5,7 +5,7 @@ struct AuthenticationView: View {
     let viewModel: AuthenticationViewModel
     var identityService: IdentityService? = nil
 
-    @State private var mode: Mode = .login
+    @State private var mode: Mode = IdentityUITestValues.value("MODE") == "register" ? .register : .login
     @AccessibilityFocusState private var focusedFeedback: Bool
 
     private enum Mode: String, CaseIterable {
@@ -56,9 +56,11 @@ struct AuthenticationView: View {
                             Button("Done") { viewModel.dismissAppleLinkOffer() }
                         } else {
                             LabeledContent("Email", value: linkSession.email)
+                                .privacySensitive()
                             if viewModel.usesIdentityV1 {
                                 SecureField("Current password", text: $viewModel.linkPassword)
                                     .textContentType(.password)
+                                    .privacySensitive()
                                     .disabled(viewModel.operationInProgress)
                             }
                             Button("Not now") { viewModel.dismissAppleLinkOffer() }
@@ -82,10 +84,18 @@ struct AuthenticationView: View {
                         .textInputAutocapitalization(.never)
                         .keyboardType(.emailAddress)
                         .autocorrectionDisabled()
+                        .privacySensitive()
                         .disabled(viewModel.operationInProgress)
                     SecureField("Password", text: $viewModel.password)
                         .textContentType(passwordRequired || mode == .login ? .password : .newPassword)
+                        .privacySensitive()
                         .disabled(viewModel.operationInProgress)
+                    if let identityService, mode == .login, viewModel.linkingState.session == nil {
+                        NavigationLink("Recover password") {
+                            IdentityRecoveryView(service: identityService)
+                        }
+                        .accessibilityIdentifier("authentication.recoverPassword")
+                    }
                     if mode == .register && !passwordRequired {
                         Text("New passwords must contain 12 to 128 characters.")
                             .font(.footnote)
@@ -116,9 +126,8 @@ struct AuthenticationView: View {
                     Text("Sign in with Apple is unavailable in this build.")
                         .font(.footnote)
                 }
-                if let identityService, mode == .login, viewModel.linkingState.session == nil {
+                if identityService != nil, mode == .login, viewModel.linkingState.session == nil {
                     Section {
-                        NavigationLink("Recover password") { IdentityRecoveryView(service: identityService) }
                         Link("Recover your Apple Account", destination: URL(string: "https://iforgot.apple.com")!)
                     }
                 }
@@ -143,6 +152,7 @@ struct AuthenticationView: View {
                 // One focus change per distinct feedback transition; no repeated announcements.
                 focusedFeedback = value != nil
             }
+            .onChange(of: mode) { _, _ in viewModel.password = "" }
         }
         .concealWhenInactive()
     }

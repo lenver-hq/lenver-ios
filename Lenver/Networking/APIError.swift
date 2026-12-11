@@ -21,33 +21,33 @@ extension APIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .encoding:
-            "The request could not be encoded."
-        case let .transport(code):
-            "The request failed because of a network error (\(code.rawValue))."
+            String(localized: "The request could not be encoded.")
+        case .transport:
+            String(localized: "The request failed because of a network error.")
         case .invalidResponse:
-            "The server returned an invalid response."
+            String(localized: "The server returned an invalid response.")
         case .decoding:
-            "The server response could not be decoded."
-        case let .unauthorized(messages):
-            messages.first ?? "Authentication is required."
+            String(localized: "The server response could not be decoded.")
+        case .unauthorized:
+            String(localized: "Authentication is required.")
         case .refreshUnavailable:
-            "Authentication is temporarily unavailable."
+            String(localized: "Authentication is temporarily unavailable.")
         case .reauthenticationRequired:
-            "Please sign in again."
+            String(localized: "Please sign in again.")
         case .rateLimited:
-            "Too many requests. Please wait before trying again."
-        case let .badRequest(messages):
-            messages.first ?? "The transaction request was rejected."
-        case let .idempotencyConflict(message):
-            message ?? "The idempotency key conflicts with an earlier transaction request."
+            String(localized: "Too many requests. Please wait before trying again.")
+        case .badRequest:
+            String(localized: "The request was rejected.")
+        case .idempotencyConflict:
+            String(localized: "This request conflicts with an earlier operation.")
         case .mvpConflict:
-            "O envio entrou em conflito com o estado da conta."
+            String(localized: "This action conflicts with the current account state.")
         case .accountLinkRequired:
-            "An existing account requires explicit Apple linking."
-        case let .server(statusCode, message):
-            message ?? "The server failed to process the request (HTTP \(statusCode))."
-        case let .http(statusCode, message):
-            message ?? "The request failed with HTTP status \(statusCode)."
+            String(localized: "An existing account requires explicit Apple linking.")
+        case .server:
+            String(localized: "The server could not complete the request.")
+        case .http:
+            String(localized: "The request could not be completed.")
         }
     }
 }

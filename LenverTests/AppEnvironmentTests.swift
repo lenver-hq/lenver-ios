@@ -246,4 +246,111 @@ struct AppEnvironmentTests {
             )
         }
     }
+
+    @Test
+    func deviceDevelopmentRequiresItsSignedDeviceBuildAndIsolatesCredentials() throws {
+        let url = "https://192.168.1.20:3443"
+        let environment = try AppEnvironment.resolve(
+            arguments: [],
+            environment: [:],
+            releaseConfiguration: [
+                "CFBundleIdentifier": "com.ferrari.lenver.device-development",
+                "LENVER_API_ENVIRONMENT": "device-development",
+                "LENVER_API_BASE_URL": url
+            ],
+            isDebug: true,
+            isSimulator: false,
+            isDeviceDevelopmentConfiguration: true
+        )
+
+        #expect(environment == .deviceDevelopment(URL(string: url)!))
+        #expect(environment.baseURL == URL(string: url)!)
+        #expect(environment.keychainService?.hasPrefix(AppEnvironment.deviceDevelopmentKeychainService) == true)
+        #expect(environment.keychainService != AppEnvironment.productionKeychainService)
+        #expect(environment.keychainService != AppEnvironment.stagingKeychainService)
+        #expect(!environment.allowsAppleAuthorization(bundleIdentifier: "com.ferrari.lenver.device-development"))
+    }
+
+    @Test(arguments: [
+        nil,
+        "http://192.168.1.20:3443",
+        "https://fintech-api-87yw.onrender.com",
+        "https://staging-api.lenver.app",
+        "https://8.8.8.8:3443",
+        "https://192.168.1.20:3443/api",
+        "https://user:password@192.168.1.20:3443",
+        "https://192.168.1.20:3443?token=value",
+        "https://192.168.1.20:3443#fragment",
+        "https://192.168.001.20:3443"
+    ] as [String?])
+    func deviceDevelopmentRejectsNonLocalOrUnsafeEndpoints(_ url: String?) {
+        var configuration: [String: Any] = [
+            "CFBundleIdentifier": "com.ferrari.lenver.device-development",
+            "LENVER_API_ENVIRONMENT": "device-development"
+        ]
+        configuration["LENVER_API_BASE_URL"] = url
+        #expect(throws: AppEnvironmentError.invalidDeviceDevelopmentBaseURL) {
+            try AppEnvironment.resolve(
+                arguments: [],
+                environment: [:],
+                releaseConfiguration: configuration,
+                isDebug: true,
+                isSimulator: false,
+                isDeviceDevelopmentConfiguration: true
+            )
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func releaseCannotSelectDeviceDevelopment(isStagingRelease: Bool) {
+        #expect(throws: AppEnvironmentError.invalidDeviceDevelopmentConfiguration) {
+            try AppEnvironment.resolve(
+                arguments: [], environment: [:],
+                releaseConfiguration: [
+                    "CFBundleIdentifier": "com.ferrari.lenver.device-development",
+                    "LENVER_API_ENVIRONMENT": "device-development",
+                    "LENVER_API_BASE_URL": "https://192.168.1.20:3444"
+                ],
+                isDebug: false, isStagingRelease: isStagingRelease, isSimulator: false,
+                isDeviceDevelopmentConfiguration: true
+            )
+        }
+    }
+
+    @Test
+    func deviceDevelopmentRejectsSimulatorAndInconsistentBuildMetadata() {
+        let configuration: [String: Any] = [
+            "CFBundleIdentifier": "com.ferrari.lenver.device-development",
+            "LENVER_API_ENVIRONMENT": "device-development",
+            "LENVER_API_BASE_URL": "https://192.168.1.20:3443"
+        ]
+        #expect(throws: AppEnvironmentError.invalidDeviceDevelopmentConfiguration) {
+            try AppEnvironment.resolve(
+                arguments: [], environment: [:], releaseConfiguration: configuration,
+                isDebug: true, isSimulator: true, isDeviceDevelopmentConfiguration: true
+            )
+        }
+        #expect(throws: AppEnvironmentError.invalidDeviceDevelopmentConfiguration) {
+            try AppEnvironment.resolve(
+                arguments: [], environment: [:],
+                releaseConfiguration: [
+                    "CFBundleIdentifier": "com.ferrari.lenver",
+                    "LENVER_API_ENVIRONMENT": "device-development",
+                    "LENVER_API_BASE_URL": "https://192.168.1.20:3443"
+                ],
+                isDebug: true, isSimulator: false, isDeviceDevelopmentConfiguration: true
+            )
+        }
+        #expect(throws: AppEnvironmentError.invalidDeviceDevelopmentConfiguration) {
+            try AppEnvironment.resolve(
+                arguments: [], environment: [:],
+                releaseConfiguration: [
+                    "CFBundleIdentifier": "com.ferrari.lenver.device-development",
+                    "LENVER_API_ENVIRONMENT": "production",
+                    "LENVER_API_BASE_URL": "https://192.168.1.20:3443"
+                ],
+                isDebug: true, isSimulator: false, isDeviceDevelopmentConfiguration: true
+            )
+        }
+    }
 }

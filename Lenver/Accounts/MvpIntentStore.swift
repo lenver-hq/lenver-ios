@@ -111,8 +111,12 @@ actor MvpIntentStore {
         do {
             data = try Data(contentsOf: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            guard try anchor(at: url) == nil else { throw StorageError.missingProtectedIntent }
-            return nil
+            guard let original = try anchor(at: url) else { return nil }
+            // The old format held only a SHA-256 digest, so it cannot reconstruct an intent.
+            guard !Self.isLegacyDigest(original) else { throw StorageError.missingProtectedIntent }
+            let intent = try decode(original, environment: environment, principalID: principalID)
+            try writeProtectedFile(original, at: url)
+            return intent
         }
         try verifyProtection(url)
         if try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true {
@@ -121,10 +125,7 @@ actor MvpIntentStore {
             try excludeFromBackup(root)
             try excludeFromBackup(url)
         }
-        let intent = try JSONDecoder().decode(MvpIntent.self, from: data)
-        guard intent.environment == environment, intent.principalID == principalID else {
-            throw StorageError.differentIntent
-        }
+        let intent = try decode(data, environment: environment, principalID: principalID)
         try protectAnchor(for: data, at: url)
         return intent
     }
@@ -135,13 +136,25 @@ actor MvpIntentStore {
             guard current == intent else { throw StorageError.differentIntent }
             return
         }
+        let data = try JSONEncoder().encode(intent)
+        try writeProtectedFile(data, at: url)
+        try protectAnchor(for: data, at: url)
+    }
+
+    private func writeProtectedFile(_ data: Data, at url: URL) throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try excludeFromBackup(root)
-        let data = try JSONEncoder().encode(intent)
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         try excludeFromBackup(url)
         try verifyProtection(url)
-        try protectAnchor(for: data, at: url)
+    }
+
+    private func decode(_ data: Data, environment: String, principalID: UUID) throws -> MvpIntent {
+        let intent = try JSONDecoder().decode(MvpIntent.self, from: data)
+        guard intent.environment == environment, intent.principalID == principalID else {
+            throw StorageError.differentIntent
+        }
+        return intent
     }
 
     func remove(_ intent: MvpIntent) throws {
@@ -184,20 +197,31 @@ actor MvpIntentStore {
     }
 
     private func protectAnchor(for data: Data, at url: URL) throws {
-        let digest = Data(SHA256.hash(data: data))
-        if let protectedDigest = try anchor(at: url) {
-            guard protectedDigest == digest else { throw StorageError.differentIntent }
+        if let original = try anchor(at: url) {
+            if original == data { return }
+            guard Self.isLegacyDigest(original), original == Data(SHA256.hash(data: data)) else {
+                throw StorageError.differentIntent
+            }
+            let status = SecItemUpdate(
+                anchorQuery(at: url) as CFDictionary,
+                [kSecValueData as String: data] as CFDictionary
+            )
+            guard status == errSecSuccess else { throw StorageError.keychain(status) }
             return
         }
         var query = anchorQuery(at: url)
         query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        query[kSecValueData as String] = digest
+        query[kSecValueData as String] = data
         let status = SecItemAdd(query as CFDictionary, nil)
         if status == errSecDuplicateItem {
-            guard try anchor(at: url) == digest else { throw StorageError.differentIntent }
+            guard try anchor(at: url) == data else { throw StorageError.differentIntent }
         } else if status != errSecSuccess {
             throw StorageError.keychain(status)
         }
+    }
+
+    private static func isLegacyDigest(_ data: Data) -> Bool {
+        data.count == SHA256.Digest.byteCount
     }
 
     private func location(environment: String, principalID: UUID) -> URL {

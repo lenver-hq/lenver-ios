@@ -2,7 +2,9 @@ import SwiftUI
 
 struct MvpChecksView: View {
     let model: MvpAccountViewModel
+    let principalID: UUID
     let accountID: UUID
+    let accountRevision: String?
     @State private var pendingOnly = false
     @State private var summary: MvpAccountSummary?
     @State private var entries: [MvpCheckEntry] = []
@@ -12,6 +14,15 @@ struct MvpChecksView: View {
     @State private var requestID = UUID()
     @State private var completedRecovery: UUID?
     @State private var loadedPendingOnly: Bool?
+    @State private var loadedQueryKey: String?
+    @State private var attemptedQueryKey: String?
+
+    private var queryKey: String {
+        [principalID.uuidString, accountID.uuidString, accountRevision ?? "",
+         pendingOnly ? "pending" : "all", model.checkReceipt?.id.uuidString ?? "",
+         completedRecovery?.uuidString ?? "", model.auditRefreshID?.uuidString ?? "",
+         model.auditReceipt?.id.uuidString ?? ""].joined(separator: "|")
+    }
 
     var body: some View {
         Form {
@@ -124,40 +135,60 @@ struct MvpChecksView: View {
                 }
             }
         }
+        .privacySensitive()
         .navigationTitle("Conferências de saldo")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(pendingOnly)-\(model.checkReceipt?.id.uuidString ?? "")-\(completedRecovery?.uuidString ?? "")-\(model.auditRefreshID?.uuidString ?? "")") {
-            await load(pending: pendingOnly, keepingEntries: model.auditReceipt?.action.concernsAttribution == true)
+        .task(id: queryKey) {
+            let key = queryKey
+            guard loadedQueryKey != key, attemptedQueryKey != key else { return }
+            await load(pending: pendingOnly, queryKey: key)
         }
         .refreshable { await load(pending: pendingOnly) }
     }
 
     private func title(for entry: MvpCheckEntry) -> String {
-        if entry.supersededBy != nil { return "Conferência substituída" }
-        if model.hasPendingBaseChange { return "Recálculo indisponível" }
+        if entry.supersededBy != nil { return String(localized: "Conferência substituída") }
+        if model.hasPendingBaseChange { return String(localized: "Recálculo indisponível") }
         return entry.status.title
     }
 
-    private func load(pending: Bool, after: UUID? = nil, keepingEntries: Bool = false) async {
+    private func load(pending: Bool, after: UUID? = nil, queryKey: String? = nil) async {
+        let key = queryKey ?? self.queryKey
         let currentRequest = UUID()
         requestID = currentRequest
+        if after == nil { attemptedQueryKey = key }
         loading = true
         error = nil
-        if after == nil && (!keepingEntries || loadedPendingOnly != pending) {
+        let snapshotIsCurrent = summary?.principalId == principalID && summary?.account?.id == accountID &&
+            summary?.revision == accountRevision && loadedPendingOnly == pending
+        if after == nil && !snapshotIsCurrent {
             summary = nil
             entries = []
             nextAfter = nil
         }
-        defer { if currentRequest == requestID && !Task.isCancelled { loading = false } }
+        defer {
+            if currentRequest == requestID {
+                if Task.isCancelled {
+                    if attemptedQueryKey == key { attemptedQueryKey = nil }
+                } else {
+                    loading = false
+                }
+            }
+        }
         do {
             let page = try await model.loadChecks(accountID: accountID, pendingOnly: pending,
                                                   after: after, revision: after == nil ? nil : summary?.revision)
             try Task.checkCancellation()
-            guard currentRequest == requestID, pending == pendingOnly else { return }
+            guard currentRequest == requestID, pending == pendingOnly,
+                  page.summary.principalId == principalID, page.summary.account?.id == accountID else { return }
+            guard page.summary.revision == accountRevision else {
+                throw APIError.mvpConflict(code: "STALE_REVISION")
+            }
             summary = page.summary
             loadedPendingOnly = pending
             entries = after == nil ? page.entries : entries + page.entries
             nextAfter = page.nextAfter
+            loadedQueryKey = key
         } catch is CancellationError {
             return
         } catch {
@@ -166,11 +197,11 @@ struct MvpChecksView: View {
                 summary = nil
                 entries = []
                 nextAfter = nil
-                self.error = "As conferências mudaram. Atualize para consultar a revisão atual."
+                self.error = String(localized: "As conferências mudaram. Atualize para consultar a revisão atual.")
             } else {
                 self.error = after == nil
-                    ? "Saldo e conferências temporariamente indisponíveis. Tente novamente."
-                    : "Não foi possível carregar mais conferências. Os valores exibidos são da última consulta."
+                    ? String(localized: "Saldo e conferências temporariamente indisponíveis. Tente novamente.")
+                    : String(localized: "Não foi possível carregar mais conferências. Os valores exibidos são da última consulta.")
             }
         }
     }
@@ -234,6 +265,7 @@ private struct MvpCheckLineageView: View {
                 }
             }
         }
+        .privacySensitive()
         .environment(\.timeZone, zone)
         .navigationTitle("Sucessão da conferência")
         .navigationBarTitleDisplayMode(.inline)
@@ -332,6 +364,7 @@ struct MvpAttributionHistoryView: View {
                 ProgressView("Consultando atribuições…")
             }
         }
+        .privacySensitive()
         .navigationTitle("Trilha de atribuições")
         .environment(\.timeZone, zone)
         .task(id: model.auditRefreshID) { await load() }

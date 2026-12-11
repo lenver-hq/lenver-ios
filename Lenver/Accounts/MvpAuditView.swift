@@ -26,6 +26,7 @@ struct MvpMovementAuditView: View {
                 }
                 if let description = entry.description { Text(description) }
                 Text("Registrado em \(timestamp(entry.createdAt.date))")
+                    .accessibilityIdentifier("mvp.movementAudit.recordedAt")
                 if entry.auditAction == "invalidate" { Text("Invalidado, sem efeito no saldo") }
                 if entry.auditAction == "correct" { Text("Corrigido") }
             }
@@ -38,7 +39,7 @@ struct MvpMovementAuditView: View {
                 }
                 ForEach(versions) { version in
                     Section {
-                        MvpCheckAmount("Valor", minor: version.amountMinor)
+                        MvpCheckAmount("Amount", minor: version.amountMinor)
                         if let description = version.description { Text(description) }
                         if let day = version.occurrenceDay {
                             Text("Dia \(day), sem hora informada")
@@ -50,6 +51,7 @@ struct MvpMovementAuditView: View {
                         Text(timestamp(version.createdAt.date))
                     } header: {
                         Text(version.title)
+                            .accessibilityIdentifier("mvp.movementAudit.versionTitle")
                     }
                 }
             }
@@ -77,6 +79,7 @@ struct MvpMovementAuditView: View {
                 }
             }
         }
+        .privacySensitive()
         .environment(\.timeZone, zone)
         .navigationTitle("Lançamento")
         .task(id: model.auditReceipt?.id) { await load() }
@@ -154,7 +157,7 @@ struct MvpAuditView: View {
                     .accessibilityIdentifier("mvp.audit.done")
             } else if let confirmation {
                 Section("Saldo da conta") {
-                    MvpCheckAmount("Atual", minor: confirmation.preview.balanceMinor)
+                    MvpCheckAmount("Saldo atual", minor: confirmation.preview.balanceMinor)
                     MvpCheckAmount("Após confirmar", minor: confirmation.preview.projectedBalanceMinor)
                         .accessibilityIdentifier("mvp.audit.projectedBalance")
                 }
@@ -178,7 +181,7 @@ struct MvpAuditView: View {
                 }
                 if confirmation.preview.previewToken == nil {
                     Section {
-                        Text("Informe a hora dos lançamentos sinalizados para confirmar esta base. Você pode voltar e suspender as cifras enquanto verifica os horários.")
+                        Text("Informe a hora dos lançamentos sinalizados para confirmar esta base. Você pode voltar e suspender o saldo enquanto verifica os horários.")
                         Button("Recalcular prévia") { Task { await review() } }
                             .disabled(reviewing || !model.canWrite)
                     }
@@ -249,7 +252,7 @@ struct MvpAuditView: View {
             if let error { Text(error).accessibilityIdentifier("mvp.audit.error") }
             if model.hasPendingAudit {
                 Section {
-                    Text(model.message ?? "Envio pendente de confirmação.")
+                    Text(model.message ?? String(localized: "Envio pendente de confirmação."))
                         .accessibilityIdentifier("mvp.audit.pending")
                     if !action.concernsAttribution {
                         Button("Consultar envio") {
@@ -312,6 +315,7 @@ struct MvpAuditView: View {
                 }
             }
         }
+        .privacySensitive()
         .environment(\.timeZone, zone)
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle(action.title)
@@ -347,7 +351,7 @@ struct MvpAuditView: View {
                 if editDate { instantPicker }
             } else if isRefining {
                 if let day = movement?.occurrenceDay ?? coverageChange?.occurrenceDay {
-                    Text("Dia registrado: \(day).")
+                    Text("Dia registrado: \(MvpRecoveryTime.occurrenceDayLabel(day, in: zone)).")
                 }
                 Text("Informe o horário que você verificou para este lançamento.")
                 TextField("Hora verificada (HH:mm:ss)", text: $localTime)
@@ -478,7 +482,7 @@ struct MvpAuditView: View {
         VStack(alignment: .leading) {
             Text(change.description ?? "Lançamento")
             if let day = change.occurrenceDay {
-                Text("Dia \(day), sem hora informada")
+                Text("Dia \(MvpRecoveryTime.occurrenceDayLabel(day, in: zone)), sem hora informada")
             } else if let instant = change.occurredAt {
                 Text(instant.date, format: .dateTime.day().month().year().hour().minute().second().timeZone())
             }
@@ -493,11 +497,14 @@ struct MvpAuditView: View {
         }
         .accessibilityElement(children: .combine)
         if change.after == "ambiguous" {
+            let subject = change.description
+                ?? change.occurrenceDay.map { MvpRecoveryTime.occurrenceDayLabel($0, in: zone) }
+                ?? String(localized: "Lançamento")
             NavigationLink {
                 MvpAuditView(model: model, accountID: accountID, action: .refineOccurrence,
                              coverageChange: change, coverageStart: coverageStart, zone: zone)
             } label: {
-                Text("Informar hora: \(change.description ?? change.occurrenceDay ?? "lançamento")")
+                Text("Informar hora: \(subject)")
             }
             .disabled(!model.canWrite)
         }
@@ -509,7 +516,7 @@ struct MvpAuditView: View {
         let note = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = action.concernsBase ? accountID : (movement?.id ?? check?.id ?? attribution?.id ?? coverageChange?.id)
         guard !note.isEmpty, let target else {
-            error = "Informe o motivo da alteração."
+            error = String(localized: "Informe o motivo da alteração.")
             return
         }
         let parsed = MvpAccountViewModel.parseMinor(amount)
@@ -519,11 +526,11 @@ struct MvpAuditView: View {
             return
         }
         if (action == .replaceCheck || action == .correctBase || !amount.isEmpty) && parsed == nil {
-            error = "Informe um valor com até duas casas decimais."
+            error = String(localized: "Informe um valor com até duas casas decimais.")
             return
         }
         if action == .correct, let parsed, !(1...999_999_999).contains(parsed) {
-            error = "O lançamento deve ter valor positivo dentro do limite."
+            error = String(localized: "O lançamento deve ter valor positivo dentro do limite.")
             return
         }
         var input = MvpAuditInput(accountId: accountID, targetId: target, action: action, reason: note)
@@ -541,7 +548,7 @@ struct MvpAuditView: View {
             time = String(instant.ISO8601Format().dropLast()) + fraction + "Z"
         } else if editDate && action == .correctBase {
             guard utcTime.wholeMatch(of: #/(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,6})?/#) != nil else {
-                error = "Informe a hora UTC no formato HH:mm:ss."
+                error = String(localized: "Informe a hora UTC no formato HH:mm:ss.")
                 return
             }
             time = "\(MvpRecoveryTime.day(date, in: utc))T\(utcTime)Z"
@@ -571,11 +578,11 @@ struct MvpAuditView: View {
         } catch is CancellationError {
             return
         } catch APIError.mvpConflict(code: "OCCURRENCE_TIME_REQUIRED") {
-            error = "Um lançamento informado só por dia torna esse corte ambíguo. Escolha outro horário."
+            error = String(localized: "Um lançamento informado só por dia torna esse corte ambíguo. Escolha outro horário.")
         } catch {
             self.error = isRefining
-                ? "Confira se a hora pertence ao dia registrado e tente novamente."
-                : "Não foi possível gerar a prévia. Confira os dados e atualize a conta."
+                ? String(localized: "Confira se a hora pertence ao dia registrado e tente novamente.")
+                : String(localized: "Não foi possível gerar a prévia. Confira os dados e atualize a conta.")
         }
     }
 }

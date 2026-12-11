@@ -3,19 +3,24 @@ import Foundation
 nonisolated enum AppEnvironment: Equatable, Sendable {
     case production
     case staging(URL)
+    case deviceDevelopment(URL)
     case uiTesting
 
     private static let productionBundleIdentifier = "com.ferrari.lenver"
     private static let stagingBundleIdentifier = "com.ferrari.lenver.staging"
     private static let stagingReleaseAPIHost = "fintech-api-staging.onrender.com"
+    private static let deviceDevelopmentBundleIdentifier = "com.ferrari.lenver.device-development"
     static let productionKeychainService = "\(productionBundleIdentifier).authentication"
     static let stagingKeychainService = "\(stagingBundleIdentifier).authentication"
+
+    static let deviceDevelopmentKeychainService = "\(deviceDevelopmentBundleIdentifier).authentication"
 
     static func usesMvpAccount(
         for environment: AppEnvironment,
         arguments: [String],
         isDebugBuild: Bool
     ) -> Bool {
+        if case .deviceDevelopment = environment { return true }
         guard case .staging = environment else { return false }
         return !isDebugBuild || arguments.contains("-mvp-account") || arguments.contains("-local-identity")
     }
@@ -26,6 +31,8 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
             APIClient.productionBaseURL
         case let .staging(url):
             url
+        case let .deviceDevelopment(url):
+            url
         case .uiTesting:
             URL(string: "http://127.0.0.1:1")!
         }
@@ -35,6 +42,7 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
         switch self {
         case .production: Self.productionKeychainService
         case let .staging(url): "\(Self.stagingKeychainService).\(url.absoluteString)"
+        case let .deviceDevelopment(url): "\(Self.deviceDevelopmentKeychainService).\(url.absoluteString)"
         case .uiTesting: nil
         }
     }
@@ -43,7 +51,7 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
         switch self {
         case .production: bundleIdentifier == Self.productionBundleIdentifier
         case .staging: bundleIdentifier == Self.stagingBundleIdentifier
-        case .uiTesting: false
+        case .deviceDevelopment, .uiTesting: false
         }
     }
 
@@ -53,8 +61,19 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
         releaseConfiguration: [String: Any] = [:],
         isDebug: Bool = isDebugBuild,
         isStagingRelease: Bool = isStagingReleaseBuild,
-        isSimulator: Bool = isSimulatorBuild
+        isSimulator: Bool = isSimulatorBuild,
+        isDeviceDevelopmentConfiguration: Bool = isDeviceDevelopmentBuild
     ) throws -> AppEnvironment {
+        if isDeviceDevelopmentConfiguration {
+            guard isDebug, !isStagingRelease, !isSimulator,
+                  releaseConfiguration["CFBundleIdentifier"] as? String == Self.deviceDevelopmentBundleIdentifier,
+                  releaseConfiguration["LENVER_API_ENVIRONMENT"] as? String == "device-development" else {
+                throw AppEnvironmentError.invalidDeviceDevelopmentConfiguration
+            }
+            return .deviceDevelopment(
+                try deviceDevelopmentURL(releaseConfiguration["LENVER_API_BASE_URL"] as? String)
+            )
+        }
         if isDebug {
             let selectors = ["-ui-testing-authenticated", "-local-identity", "-staging", "-production"]
                 .filter { arguments.contains($0) }
@@ -122,6 +141,34 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
         return url
     }
 
+    private static func deviceDevelopmentURL(_ value: String?) throws -> URL {
+        guard let value,
+              let components = URLComponents(string: value),
+              components.scheme?.lowercased() == "https",
+              let host = components.host,
+              isPrivateIPv4(host),
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              components.path.isEmpty || components.path == "/",
+              let url = components.url else {
+            throw AppEnvironmentError.invalidDeviceDevelopmentBaseURL
+        }
+        return url
+    }
+
+    private static func isPrivateIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        let octets = parts.compactMap { UInt8(String($0)) }
+        guard octets.count == 4,
+              host == octets.map({ String($0) }).joined(separator: ".") else { return false }
+        return octets[0] == 10 ||
+            (octets[0] == 172 && (16...31).contains(octets[1])) ||
+            (octets[0] == 192 && octets[1] == 168)
+    }
+
     private static let isDebugBuild: Bool = {
 #if DEBUG
         true
@@ -132,6 +179,14 @@ nonisolated enum AppEnvironment: Equatable, Sendable {
 
     private static let isStagingReleaseBuild: Bool = {
 #if LENVER_STAGING_RELEASE
+        true
+#else
+        false
+#endif
+    }()
+
+    private static let isDeviceDevelopmentBuild: Bool = {
+#if LENVER_DEVICE_DEVELOPMENT
         true
 #else
         false
@@ -151,4 +206,6 @@ nonisolated enum AppEnvironmentError: Error, Equatable, Sendable {
     case invalidEnvironmentSelection
     case invalidStagingConfiguration
     case invalidStagingBaseURL
+    case invalidDeviceDevelopmentConfiguration
+    case invalidDeviceDevelopmentBaseURL
 }

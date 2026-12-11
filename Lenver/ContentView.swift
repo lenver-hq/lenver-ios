@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     let authenticationViewModel: AuthenticationViewModel
@@ -17,6 +18,8 @@ struct ContentView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsIdentity = false
+    @State private var enteredBackground = false
+    @State private var identityRefreshID = 0
     @State private var pendingDeletion: AccountDeletionRecord?
     @State private var deletionCheckComplete = false
     @State private var deletionStorageUnavailable = false
@@ -75,9 +78,17 @@ struct ContentView: View {
             await authenticationViewModel.restore()
         }
         .task { await authenticationViewModel.observeSession() }
-        .task(id: scenePhase) {
-            if scenePhase == .active, authenticationViewModel.state == .authenticated {
-                await authenticationViewModel.reloadIdentity()
+        .task(id: identityRefreshID) {
+            guard identityRefreshID > 0, scenePhase == .active,
+                  authenticationViewModel.state == .authenticated else { return }
+            await authenticationViewModel.reloadIdentity()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                enteredBackground = true
+            } else if phase == .active, enteredBackground {
+                enteredBackground = false
+                identityRefreshID += 1
             }
         }
         .onChange(of: authenticationViewModel.state) { _, state in
@@ -164,7 +175,17 @@ private struct LegacyTransactionSessionView: View {
     }
 
     var body: some View {
-        CreateTransactionView(viewModel: model, onSignOut: signOut)
+        CreateTransactionView(viewModel: model, onSignOut: signOut, occurrenceRange: testOccurrenceRange)
+    }
+
+    private var testOccurrenceRange: ClosedRange<Date>? {
+#if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-ui-testing-occurrence-date") else { return nil }
+        let now = Date.now
+        return now.addingTimeInterval(-86_400)...now
+#else
+        return nil
+#endif
     }
 }
 
@@ -180,13 +201,118 @@ private struct InactiveSceneCover: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay {
-            if scenePhase != .active {
-                Rectangle()
-                    .fill(Color(.systemBackground))
-                    .ignoresSafeArea()
-                    .overlay { Text("Lenver").font(.headline) }
-                    .accessibilityHidden(true)
+            SynchronousPrivacyCover(sceneIsActive: scenePhase == .active)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Lenver")
+                .accessibilityAddTraits(.isModal)
+                .accessibilityHidden(scenePhase == .active)
+                .transaction { $0.disablesAnimations = true }
+        }
+    }
+}
+
+private struct SynchronousPrivacyCover: UIViewRepresentable {
+    let sceneIsActive: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        context.coordinator.view = view
+        context.coordinator.sceneIsActive = sceneIsActive
+        context.coordinator.observeLifecycle()
+        context.coordinator.updateVisibility()
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.view = view
+        context.coordinator.sceneIsActive = sceneIsActive
+        context.coordinator.updateVisibility()
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.stopObserving()
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var view: UIView?
+        private var windowCover: UIView?
+        var sceneIsActive = true
+        var sceneIsResigningActive = false
+        private var observers: [NSObjectProtocol] = []
+
+        func observeLifecycle() {
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(
+                forName: UIScene.willDeactivateNotification, object: nil, queue: nil
+            ) { [weak self] notification in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let matches = self.observesScene(notification)
+                    guard matches else { return }
+                    self.sceneIsResigningActive = true
+                    self.updateVisibility()
+                }
+            })
+            observers.append(center.addObserver(
+                forName: UIScene.didActivateNotification, object: nil, queue: nil
+            ) { [weak self] notification in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let matches = self.observesScene(notification)
+                    guard matches else { return }
+                    self.sceneIsResigningActive = false
+                    self.sceneIsActive = true
+                    self.updateVisibility()
+                }
+            })
+        }
+
+        private func observesScene(_ notification: Notification) -> Bool {
+            guard let scene = notification.object as? UIScene else { return false }
+            return scene === view?.window?.windowScene
+        }
+
+        func updateVisibility() {
+            let shouldCover = !sceneIsActive || sceneIsResigningActive
+            guard let window = view?.window else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if shouldCover {
+                let cover = windowCover ?? UIView()
+                cover.frame = window.bounds
+                cover.backgroundColor = .systemBackground
+                cover.isOpaque = true
+                cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                cover.accessibilityViewIsModal = true
+                if cover.superview !== window {
+                    cover.removeFromSuperview()
+                    window.addSubview(cover)
+                }
+                window.bringSubviewToFront(cover)
+                windowCover = cover
+                window.setNeedsLayout()
+                window.layoutIfNeeded()
+                cover.layoutIfNeeded()
+            } else {
+                windowCover?.removeFromSuperview()
+                windowCover = nil
             }
+            CATransaction.commit()
+            if shouldCover { CATransaction.flush() }
+        }
+
+        func stopObserving() {
+            windowCover?.removeFromSuperview()
+            windowCover = nil
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers.removeAll()
         }
     }
 }

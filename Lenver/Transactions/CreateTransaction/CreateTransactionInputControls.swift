@@ -26,7 +26,7 @@ struct CurrencyAmountTextField: UIViewRepresentable {
                 transactionType: transactionType,
                 locale: locale
             )
-        textField.accessibilityLabel = "Amount in BRL"
+        textField.accessibilityLabel = String(localized: "Amount in BRL", locale: locale)
         textField.accessibilityIdentifier = "createTransaction.amount"
         return textField
     }
@@ -175,7 +175,7 @@ struct LimitedTextEditor: UIViewRepresentable {
         textView.alwaysBounceVertical = true
         textView.showsVerticalScrollIndicator = true
         textView.autocapitalizationType = .sentences
-        textView.accessibilityLabel = "Transaction description, optional"
+        textView.accessibilityLabel = String(localized: "Transaction description, optional", locale: LenverLocale.selected)
         textView.accessibilityIdentifier = "createTransaction.description"
         return container
     }
