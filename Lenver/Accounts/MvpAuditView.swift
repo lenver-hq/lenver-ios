@@ -26,6 +26,7 @@ struct MvpMovementAuditView: View {
                 }
                 if let description = entry.description { Text(description) }
                 Text("Registrado em \(timestamp(entry.createdAt.date))")
+                    .accessibilityIdentifier("mvp.movementAudit.recordedAt")
                 if entry.auditAction == "invalidate" { Text("Invalidado, sem efeito no saldo") }
                 if entry.auditAction == "correct" { Text("Corrigido") }
             }
@@ -50,6 +51,7 @@ struct MvpMovementAuditView: View {
                         Text(timestamp(version.createdAt.date))
                     } header: {
                         Text(version.title)
+                            .accessibilityIdentifier("mvp.movementAudit.versionTitle")
                     }
                 }
             }

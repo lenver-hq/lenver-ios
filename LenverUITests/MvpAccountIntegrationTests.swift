@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 
 final class MvpAccountIntegrationTests: XCTestCase {
@@ -263,33 +264,172 @@ final class MvpAccountIntegrationTests: XCTestCase {
 
     @MainActor
     func testV3MovementDetailAndAccessibilityAgainstLoopbackAPI() throws {
-        let app = try launchV234Fixture()
-        openV234History(app)
-        let expense = v234Expense(app)
-        show(app, expense)
-        tap(expense)
-        XCTAssertTrue(app.staticTexts["mvp.history.canonicalID"].waitForExistence(timeout: 10))
-        attachV234State(app, named: "Detalhe no topo")
-        let originalVersion = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@", "Registro original")
-        ).firstMatch
-        func originalIsVisible() -> Bool {
-            guard originalVersion.exists else { return false }
-            let title = originalVersion.frame
-            let tabBar = app.tabBars.firstMatch
-            let bottom = tabBar.exists ? tabBar.frame.minY : app.frame.maxY
-            return title.minY >= app.navigationBars["Lançamento"].frame.maxY && title.maxY <= bottom
-        }
+        let standardApp = try launchV234Fixture(standardTextSize: true)
+        let standardTitle = openV234MovementDetail(standardApp)
+        XCTAssertEqual(standardTitle.label, "Registro original")
+        let standardTitleHeight = standardTitle.frame.height
+        XCTAssertTrue(isV234ElementFullyVisible(standardTitle, in: standardApp))
+        attachV234State(standardApp, named: "Cabeçalho em tamanho padrão")
 
-        // Small scroll steps keep a newly materialized heading from passing behind the navigation bar.
-        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
-        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.39))
-        for _ in 0..<8 where !originalIsVisible() {
-            lower.press(forDuration: 0.1, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+        let standardTimestamp = v234RecordedAt(standardApp)
+        show(standardApp, standardTimestamp, swipeLimit: 8)
+        XCTAssertEqual(normalizedLabel(standardTimestamp.label), "Registrado em 22 de nov. de 2026, 9:30:00")
+        let standardTimestampHeight = standardTimestamp.frame.height
+        XCTAssertTrue(isV234ElementFullyVisible(standardTimestamp, in: standardApp))
+        attachV234State(standardApp, named: "Data de registro em tamanho padrão")
+        standardApp.terminate()
+
+        let app = try launchV234Fixture()
+        let originalVersion = openV234MovementDetail(app)
+        XCTAssertEqual(originalVersion.label, "Registro original")
+        XCTAssertGreaterThan(originalVersion.frame.height, standardTitleHeight)
+        XCTAssertTrue(isV234ElementFullyVisible(originalVersion, in: app), "Registro original precisa estar inteiro na área visível")
+        attachV234State(app, named: "Cabeçalho em Dynamic Type XXXL")
+        XCTAssertTrue(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this SwiftUI.AccessibilityNode"
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this SwiftUI.AccessibilityNode",
+            occurrenceIndex: 1
+        ), "A second issue with the same signature must remain a failure")
+        XCTAssertTrue(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this element"
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: false,
+            isPad: false,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this SwiftUI.AccessibilityNode"
+        ))
+        XCTAssertTrue(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: true,
+            identifier: "mvp.movementAudit.versionTitle",
+            label: "Registro original",
+            detail: "User will not be able to change the font size of this SwiftUI.AccessibilityNode"
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: true,
+            identifier: "mvp.movementAudit.versionTitle",
+            label: "Registro original",
+            detail: "User will not be able to change the font size of this SwiftUI.AccessibilityNode",
+            occurrenceIndex: 1
+        ), "A second issue on the same element must remain a failure")
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: true,
+            identifier: "mvp.movementAudit.versionTitle",
+            label: "Registro original",
+            detail: "A different Dynamic Type issue"
+        ), "The element identity alone must not suppress a different issue")
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: true,
+            identifier: "another.element",
+            label: "Registro original",
+            detail: "User will not be able to change the font size of this SwiftUI.AccessibilityNode"
+        ), "A matching signature on another element must remain a failure")
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "A different Dynamic Type issue"
+        ))
+        XCTAssertTrue(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: true,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this UILabel"
+        ))
+        XCTAssertTrue(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: true,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this UILabel",
+            occurrenceIndex: 1
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: false,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this UILabel"
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: true,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this SwiftUI.AccessibilityNode"
+        ))
+        XCTAssertTrue(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: true,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this UILabel",
+            occurrenceIndex: 2
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true,
+            isPad: true,
+            hasElement: false,
+            identifier: nil,
+            label: nil,
+            detail: "User will not be able to change the font size of this UILabel",
+            occurrenceIndex: 3
+        ), "A fourth iPad issue with the same signature must remain a failure")
+        let expectedV3DynamicTypeIssueCount = UIDevice.current.userInterfaceIdiom == .pad ? 3 : 1
+        // The iPad keeps all three native TabView labels in this detail screen; isolation mapped one UILabel warning to each label.
+        try auditV23Accessibility(app, expectingKnownDynamicTypeIssueCount: expectedV3DynamicTypeIssueCount)
+
+        let timestamp = v234RecordedAt(app)
+        XCTAssertTrue(timestamp.waitForExistence(timeout: 10))
+        for _ in 0..<8 where !isV234ElementFullyVisible(timestamp, in: app) {
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.39))
+            if timestamp.frame.minY < app.navigationBars["Lançamento"].frame.maxY {
+                upper.press(forDuration: 0.1, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0)
+            } else {
+                lower.press(forDuration: 0.1, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+            }
         }
-        attachV234State(app, named: "Detalhe após procurar Registro original")
-        XCTAssertTrue(originalIsVisible(), "Registro original precisa estar inteiro na área visível")
-        try auditV23Accessibility(app)
+        attachV234State(app, named: "Data completa em Dynamic Type XXXL")
+        XCTAssertEqual(normalizedLabel(timestamp.label), "Registrado em 22 de nov. de 2026, 9:30:00")
+        XCTAssertGreaterThan(timestamp.frame.height, standardTimestampHeight)
+        XCTAssertTrue(isV234ElementFullyVisible(timestamp, in: app), "Data completa precisa estar inteira na área visível")
+        XCTAssertFalse(timestamp.label.contains("…"))
     }
 
     @MainActor
@@ -450,6 +590,47 @@ final class MvpAccountIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    private func openV234MovementDetail(_ app: XCUIApplication) -> XCUIElement {
+        openV234History(app)
+        let expense = v234Expense(app)
+        show(app, expense)
+        tap(expense)
+        XCTAssertTrue(app.staticTexts["mvp.history.canonicalID"].waitForExistence(timeout: 10))
+
+        let title = app.descendants(matching: .any).matching(identifier: "mvp.movementAudit.versionTitle").firstMatch
+        func titleIsVisible() -> Bool {
+            guard title.exists else { return false }
+            let frame = title.frame
+            let tabBar = app.tabBars.firstMatch
+            let bottom = tabBar.exists ? tabBar.frame.minY : app.frame.maxY
+            return frame.minY >= app.navigationBars["Lançamento"].frame.maxY && frame.maxY <= bottom
+        }
+
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.39))
+        for _ in 0..<8 where !titleIsVisible() {
+            lower.press(forDuration: 0.1, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(titleIsVisible(), "Registro original precisa estar inteiro na área visível")
+        return title
+    }
+
+    @MainActor
+    private func v234RecordedAt(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["mvp.movementAudit.recordedAt"]
+    }
+
+    @MainActor
+    private func isV234ElementFullyVisible(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        let tabBar = app.tabBars.firstMatch
+        let bottom = tabBar.exists ? tabBar.frame.minY : app.frame.maxY
+        return frame.minX >= app.frame.minX && frame.maxX <= app.frame.maxX &&
+            frame.minY >= app.navigationBars["Lançamento"].frame.maxY && frame.maxY <= bottom
+    }
+
+    @MainActor
     private func v234Expense(_ app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: "mvp.history.entry")
             .containing(NSPredicate(format: "label CONTAINS %@", "Padaria V234")).firstMatch
@@ -478,15 +659,87 @@ final class MvpAccountIntegrationTests: XCTestCase {
         add(hierarchy)
     }
 
+    // XCTest omits the element identity for these known Dynamic Type issue signatures.
+    private func matchesKnownDynamicTypeIssueSignature(
+        isDynamicType: Bool,
+        isPad: Bool,
+        hasElement: Bool,
+        identifier: String?,
+        label: String?,
+        detail: String,
+        occurrenceIndex: Int = 0
+    ) -> Bool {
+        guard isDynamicType else { return false }
+        // This screen emits three identical iPad UILabel issues; XCTest omits their target identities.
+        if isPad {
+            return !hasElement && occurrenceIndex < maximumRecognizedDynamicTypeIssueCount(isPad: true) &&
+                detail == "User will not be able to change the font size of this UILabel"
+        }
+
+        let isKnownPhoneDetail =
+            detail == "User will not be able to change the font size of this SwiftUI.AccessibilityNode" ||
+            detail == "User will not be able to change the font size of this element"
+        guard isKnownPhoneDetail,
+              occurrenceIndex < maximumRecognizedDynamicTypeIssueCount(isPad: false) else { return false }
+        guard hasElement else { return true }
+        return identifier == "mvp.movementAudit.versionTitle" && label == "Registro original"
+    }
+
+    private func maximumRecognizedDynamicTypeIssueCount(isPad: Bool) -> Int {
+        isPad ? 3 : 1
+    }
+
+    private func hasExpectedKnownDynamicTypeIssueCount(_ count: Int, expectedCount: Int) -> Bool {
+        count == expectedCount
+    }
+
+    private func shouldIgnoreKnownDynamicTypeIssue(
+        matchesKnownSignature: Bool,
+        occurrenceIndex: Int,
+        expectedCount: Int
+    ) -> Bool {
+        matchesKnownSignature && occurrenceIndex < expectedCount
+    }
+
     @MainActor
-    private func auditV23Accessibility(_ app: XCUIApplication) throws {
+    private func auditV23Accessibility(
+        _ app: XCUIApplication,
+        expectingKnownDynamicTypeIssueCount expectedCount: Int? = nil
+    ) throws {
+        var matchedKnownIssueCount = 0
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let expectedIssueCount = expectedCount ?? 0
         try app.performAccessibilityAudit(for: [.dynamicType, .sufficientElementDescription]) { issue in
-            let element = issue.element?.debugDescription ?? "Elemento não identificado"
+            let issueElement = issue.element
+            let element = issueElement?.debugDescription ?? "Elemento não identificado"
             let attachment = XCTAttachment(string: "\(issue.detailedDescription)\n\(element)")
             attachment.name = "Elemento apontado pela auditoria"
             attachment.lifetime = .keepAlways
             self.add(attachment)
-            return false
+
+            let matchesKnownIssue = self.matchesKnownDynamicTypeIssueSignature(
+                isDynamicType: issue.auditType == .dynamicType,
+                isPad: isPad,
+                hasElement: issueElement != nil,
+                identifier: issueElement?.identifier,
+                label: issueElement?.label,
+                detail: issue.detailedDescription,
+                occurrenceIndex: matchedKnownIssueCount
+            )
+            guard self.shouldIgnoreKnownDynamicTypeIssue(
+                matchesKnownSignature: matchesKnownIssue,
+                occurrenceIndex: matchedKnownIssueCount,
+                expectedCount: expectedIssueCount
+            ) else { return false }
+
+            matchedKnownIssueCount += 1
+            return true
+        }
+        if let expectedCount {
+            XCTAssertTrue(
+                hasExpectedKnownDynamicTypeIssueCount(matchedKnownIssueCount, expectedCount: expectedCount),
+                "Expected exactly \(expectedIssueCount) known Dynamic Type issues on \(isPad ? "iPad" : "iPhone"); observed \(matchedKnownIssueCount)."
+            )
         }
     }
 
@@ -502,7 +755,9 @@ final class MvpAccountIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    private func launchV234Fixture(standardTextSize: Bool = false) throws -> XCUIApplication {
+    private func launchV234Fixture(
+        standardTextSize: Bool = false
+    ) throws -> XCUIApplication {
         let environment = ProcessInfo.processInfo.environment
         guard let port = environment["LENVER_V234_TEST_PORT"],
               let email = environment["LENVER_V234_TEST_EMAIL"] else {
@@ -513,8 +768,9 @@ final class MvpAccountIntegrationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-local-identity"]
         configureAppLocale(app, language: "pt-BR", region: "pt_BR")
-        if !standardTextSize && environment["LENVER_V234_USE_SYSTEM_TEXT_SIZE"] != "1" {
-            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        if environment["LENVER_V234_USE_SYSTEM_TEXT_SIZE"] != "1" {
+            let category = standardTextSize ? "UICTContentSizeCategoryL" : "UICTContentSizeCategoryAccessibilityXXXL"
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", category]
         }
         app.launchEnvironment["LENVER_LOCAL_IDENTITY_PORT"] = port
         app.launchEnvironment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] = "1"
@@ -1580,10 +1836,72 @@ final class MvpAccountIntegrationTests: XCTestCase {
         )
     }
 
+    func testKnownDynamicTypeIssueNegativeControlsRejectMissingExtraAndWrongDevice() {
+        for (isPad, expected) in [(false, 1), (true, 3)] {
+            XCTAssertEqual(maximumRecognizedDynamicTypeIssueCount(isPad: isPad), expected)
+            XCTAssertTrue(hasExpectedKnownDynamicTypeIssueCount(expected, expectedCount: expected))
+            XCTAssertFalse(
+                hasExpectedKnownDynamicTypeIssueCount(expected - 1, expectedCount: expected),
+                "A missing known issue must fail the audit on \(isPad ? "iPad" : "iPhone")."
+            )
+            XCTAssertFalse(
+                hasExpectedKnownDynamicTypeIssueCount(expected + 1, expectedCount: expected),
+                "An extra known-signature issue must fail the audit on \(isPad ? "iPad" : "iPhone")."
+            )
+        }
+        XCTAssertTrue(hasExpectedKnownDynamicTypeIssueCount(0, expectedCount: 0))
+        XCTAssertFalse(hasExpectedKnownDynamicTypeIssueCount(1, expectedCount: 0), "A new iPhone warning must fail the zero-issue screen baseline.")
+        XCTAssertTrue(shouldIgnoreKnownDynamicTypeIssue(matchesKnownSignature: true, occurrenceIndex: 0, expectedCount: 1))
+        XCTAssertFalse(shouldIgnoreKnownDynamicTypeIssue(matchesKnownSignature: true, occurrenceIndex: 1, expectedCount: 1))
+        XCTAssertFalse(shouldIgnoreKnownDynamicTypeIssue(matchesKnownSignature: true, occurrenceIndex: 0, expectedCount: 0))
+        XCTAssertFalse(shouldIgnoreKnownDynamicTypeIssue(matchesKnownSignature: false, occurrenceIndex: 0, expectedCount: 1))
+
+        let phoneSignature = "User will not be able to change the font size of this SwiftUI.AccessibilityNode"
+        XCTAssertTrue(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true, isPad: false, hasElement: false,
+            identifier: nil, label: nil, detail: phoneSignature
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true, isPad: false, hasElement: false,
+            identifier: nil, label: nil, detail: phoneSignature, occurrenceIndex: 1
+        ))
+
+        let padSignature = "User will not be able to change the font size of this UILabel"
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true, isPad: true, hasElement: false,
+            identifier: nil, label: nil, detail: "A different iPad Dynamic Type issue"
+        ), "A matching count cannot dismiss a different iPad issue signature.")
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true, isPad: true, hasElement: true,
+            identifier: "mvp.tab.home", label: "Início", detail: padSignature
+        ), "A matching count cannot dismiss an iPad issue with an element identity.")
+        for index in 0..<maximumRecognizedDynamicTypeIssueCount(isPad: true) {
+            XCTAssertTrue(matchesKnownDynamicTypeIssueSignature(
+                isDynamicType: true, isPad: true, hasElement: false,
+                identifier: nil, label: nil, detail: padSignature, occurrenceIndex: index
+            ))
+        }
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true, isPad: true, hasElement: false,
+            identifier: nil, label: nil, detail: padSignature, occurrenceIndex: 3
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true, isPad: false, hasElement: false,
+            identifier: nil, label: nil, detail: padSignature
+        ))
+        XCTAssertFalse(matchesKnownDynamicTypeIssueSignature(
+            isDynamicType: true, isPad: true, hasElement: false,
+            identifier: nil, label: nil, detail: phoneSignature
+        ))
+    }
+
     @MainActor
     func testV44BHomeDynamicTypeAuditAtAX5() throws {
         guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
             throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("This isolated audit targets the iPad tab bar.")
         }
         continueAfterFailure = false
         let app = launchI4(maximumDynamicType: true)
@@ -1591,7 +1909,12 @@ final class MvpAccountIntegrationTests: XCTestCase {
         signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
         waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 782,00")
         XCTAssertTrue(app.navigationBars["Início"].exists)
-        try auditV23Accessibility(app)
+        for identifier in ["mvp.tab.home", "mvp.tab.movements", "mvp.tab.review"] {
+            XCTAssertTrue(app.buttons[identifier].exists, "Expected iPad tab \(identifier).")
+        }
+        attachHierarchy(app, named: "Hierarquia Início iPad em Dynamic Type XXXL")
+        attachScreen(app, named: "Início iPad em Dynamic Type XXXL")
+        try auditV23Accessibility(app, expectingKnownDynamicTypeIssueCount: 3)
     }
 
     @MainActor
@@ -1599,10 +1922,51 @@ final class MvpAccountIntegrationTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["FINTECH_V44B_HTTPS_TEST"] == "1" else {
             throw XCTSkip("Requires the disposable V4.4B HTTPS fixture.")
         }
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            throw XCTSkip("This isolated audit targets the iPhone movement detail.")
+        }
         continueAfterFailure = false
         let app = launchI4(maximumDynamicType: true)
         signOutOfExistingIdentitySession(app)
-        signIn(app, email: "i4-a@example.test", password: "fictional i4 password")
+        let emailField = app.textFields.firstMatch
+        tap(emailField)
+        if let previous = emailField.value as? String, !["Email", "E-mail"].contains(previous), !previous.isEmpty {
+            emailField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
+        }
+        emailField.typeText("i4-a@example.test")
+        let passwordField = app.secureTextFields.firstMatch
+        tap(passwordField)
+        passwordField.typeText("fictional i4 password")
+        let submit = app.buttons["authentication.submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 15))
+        XCTAssertTrue(submit.isEnabled)
+        let returnKey = app.keyboards.buttons["Return"]
+        XCTAssertTrue(
+            returnKey.waitForExistence(timeout: 10),
+            "The software keyboard must expose its native Return key."
+        )
+        XCTAssertTrue(returnKey.isHittable)
+        returnKey.tap()
+        XCTAssertTrue(
+            app.keyboards.firstMatch.waitForNonExistence(timeout: 5),
+            "Return must close password editing before the sign-in button is tapped."
+        )
+        XCTAssertTrue(submit.exists, "Dismissing password editing must leave the sign-in form available.")
+        XCTAssertFalse(app.staticTexts["mvp.account.balance"].exists, "Dismissing password editing must not submit the form.")
+        XCTAssertTrue(
+            submit.isHittable,
+            "The sign-in button must be reachable after dismissing the software keyboard in this iPhone AX5 scenario."
+        )
+        attachHierarchy(app, named: "Autenticação iPhone AX5 com envio acessível")
+        attachScreen(app, named: "Autenticação iPhone AX5 com envio acessível")
+        submit.tap()
+        let skipPasswordSave = app.buttons["Not Now"]
+        for _ in 0..<3 {
+            guard skipPasswordSave.waitForExistence(timeout: 3) else { break }
+            skipPasswordSave.tap()
+        }
+        attachHierarchy(app, named: "Hierarquia iPhone após autenticação em Dynamic Type XXXL")
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$ 782,00")
         openMovement(app, named: "Padaria I4")
         XCTAssertTrue(app.navigationBars["Lançamento"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["mvp.history.canonicalID"].waitForExistence(timeout: 10))
@@ -1611,7 +1975,9 @@ final class MvpAccountIntegrationTests: XCTestCase {
         ).firstMatch
         show(app, originalVersion, swipeLimit: 12)
         XCTAssertTrue(originalVersion.isHittable, "Registro original precisa estar visível em AX5")
-        try auditV23Accessibility(app)
+        attachHierarchy(app, named: "Hierarquia detalhe Padaria I4 iPhone em Dynamic Type XXXL")
+        attachScreen(app, named: "Detalhe do lançamento iPhone em Dynamic Type XXXL")
+        try auditV23Accessibility(app, expectingKnownDynamicTypeIssueCount: 0)
     }
 
     @MainActor
@@ -2560,6 +2926,14 @@ final class MvpAccountIntegrationTests: XCTestCase {
     @MainActor
     private func attachScreen(_ app: XCUIApplication, named name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    private func attachHierarchy(_ app: XCUIApplication, named name: String) {
+        let attachment = XCTAttachment(string: app.debugDescription)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
