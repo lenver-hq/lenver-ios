@@ -134,8 +134,11 @@ struct CreateTransactionView: View {
             .privacySensitive()
             .frame(maxWidth: Self.contentMaxWidth)
             .frame(maxWidth: .infinity)
+            .background(LenverVisualFoundation.Palette.canvas)
             .navigationTitle(LocalizedStringKey(onClose == nil ? "Create Transaction" : "Registrar movimentação"))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(
+                dynamicTypeSize.isAccessibilitySize ? .inline : .large
+            )
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if let onClose {
@@ -163,6 +166,7 @@ struct CreateTransactionView: View {
             }
             .interactiveDismissDisabled(viewModel.state.isBusy || (viewModel.state.isSuccess && onClose != nil))
         }
+        .tint(LenverVisualFoundation.Palette.action)
     }
 
     private func announceStatus(for state: CreateTransactionViewState) {

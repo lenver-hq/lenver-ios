@@ -258,7 +258,6 @@ final class MvpAccountViewModel {
     }
 
     func clearHistoryFilters() {
-        historySearch = ""
         historyType = .all
         historyStartDate = nil
         historyEndDate = nil
@@ -1053,8 +1052,7 @@ final class MvpAccountViewModel {
     }
 
     static func money(_ minor: String, locale: Locale = LenverLocale.selected) -> String {
-        guard let minorUnits = Decimal(string: minor, locale: Locale(identifier: "en_US_POSIX")) else { return "—" }
-        return (minorUnits / 100).formatted(.currency(code: "BRL").locale(locale))
+        LenverMoneyFormatter.formattedAmount(fromMinorUnits: minor, locale: locale) ?? "—"
     }
 }
 

@@ -8,6 +8,21 @@ struct CurrencyAmountTextField: UIViewRepresentable {
     let transactionType: TransactionType
     let replaceDigits: (Range<Int>, String) -> Void
 
+    private var amountPlaceholder: NSAttributedString {
+        NSAttributedString(
+            string: CreateTransactionInputNormalizer.formattedSignedBRLAmount(
+                from: "",
+                transactionType: transactionType,
+                locale: locale
+            ),
+            attributes: [
+                .foregroundColor: UIColor(
+                    LenverVisualFoundation.Palette.secondaryText
+                ),
+            ]
+        )
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
@@ -16,24 +31,23 @@ struct CurrencyAmountTextField: UIViewRepresentable {
         let textField = UITextField()
         textField.delegate = context.coordinator
         textField.keyboardType = .numberPad
-        textField.textAlignment = .right
-        textField.font = .preferredFont(forTextStyle: .body)
+        textField.textAlignment = .center
+        textField.font = LenverVisualFoundation.Typography.amountEntry
         textField.adjustsFontForContentSizeCategory = true
-        textField.textColor = .label
-        textField.placeholder = CreateTransactionInputNormalizer
-            .formattedSignedBRLAmount(
-                from: digits,
-                transactionType: transactionType,
-                locale: locale
-            )
+        textField.textColor = UIColor(LenverVisualFoundation.Palette.moneyText)
+        textField.tintColor = UIColor(LenverVisualFoundation.Palette.action)
+        textField.backgroundColor = .clear
+        textField.attributedPlaceholder = amountPlaceholder
         textField.accessibilityLabel = String(localized: "Amount in BRL", locale: locale)
         textField.accessibilityIdentifier = "createTransaction.amount"
+        textField.accessibilityValue = amountPlaceholder.string
         return textField
     }
 
     func updateUIView(_ textField: UITextField, context: Context) {
         context.coordinator.parent = self
         textField.isEnabled = isEnabled
+        textField.tintColor = UIColor(LenverVisualFoundation.Palette.action)
 
         let formattedAmount = digits.isEmpty
             ? ""
@@ -43,19 +57,15 @@ struct CurrencyAmountTextField: UIViewRepresentable {
                     transactionType: transactionType,
                     locale: locale
                 )
-        textField.placeholder = CreateTransactionInputNormalizer
-            .formattedSignedBRLAmount(
-                from: "",
-                transactionType: transactionType,
-                locale: locale
-            )
+        let placeholder = amountPlaceholder
+        textField.attributedPlaceholder = placeholder
 
         if textField.text != formattedAmount {
             textField.text = formattedAmount
         }
 
         textField.accessibilityValue = formattedAmount.isEmpty
-            ? textField.placeholder
+            ? placeholder.string
             : formattedAmount
     }
 

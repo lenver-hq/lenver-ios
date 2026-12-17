@@ -118,15 +118,14 @@ nonisolated enum CreateTransactionInputNormalizer {
         locale: Locale = LenverLocale.selected
     ) -> String {
         guard !digits.isEmpty,
-              let amountMinor = Decimal(
-                string: digits,
-                locale: Locale(identifier: "en_US_POSIX")
+              let formattedAmount = LenverMoneyFormatter.formattedAmount(
+                fromMinorUnits: digits,
+                locale: locale
               ) else {
             return ""
         }
 
-        return (amountMinor / 100)
-            .formatted(.currency(code: "BRL").locale(locale))
+        return formattedAmount
             .replacingOccurrences(of: "\u{00a0}", with: " ")
     }
 
