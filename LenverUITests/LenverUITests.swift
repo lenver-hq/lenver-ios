@@ -42,8 +42,18 @@ final class LenverUITests: XCTestCase {
         ]
         app.launch()
 
+        XCTAssertTrue(
+            app.navigationBars["Registrar lançamento"].waitForExistence(timeout: 8)
+        )
+
+        let amountField = app.textFields["createTransaction.amount"]
+        XCTAssertTrue(amountField.exists)
+        XCTAssertEqual(amountField.label, "Valor em reais")
+        XCTAssertEqual(amountField.value as? String, "-R$ 0,00")
+
         let datePicker = app.descendants(matching: .any)
             .matching(identifier: "createTransaction.occurrence").firstMatch
+        for _ in 0..<4 where !datePicker.exists { app.swipeUp() }
         XCTAssertTrue(datePicker.waitForExistence(timeout: 8))
         for _ in 0..<4 where !datePicker.isHittable { app.swipeUp() }
         XCTAssertTrue(datePicker.isHittable)
@@ -93,6 +103,8 @@ final class LenverUITests: XCTestCase {
         let submitButton = app.buttons["createTransaction.submit"]
 
         XCTAssertTrue(amountField.exists)
+        XCTAssertEqual(amountField.label, "Amount in BRL")
+        XCTAssertEqual(amountField.value as? String, "-R$0.00")
         XCTAssertTrue(typePicker.exists)
         XCTAssertTrue(incomeSegment.exists)
         XCTAssertTrue(descriptionField.exists)

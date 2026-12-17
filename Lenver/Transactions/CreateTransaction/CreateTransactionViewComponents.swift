@@ -14,15 +14,27 @@ struct CreateTransactionFormSections: View {
 
     var body: some View {
         Section {
-            LabeledContent {
+            VStack(alignment: .leading, spacing: LenverVisualFoundation.Spacing.field) {
+                Text("Amount")
+                    .font(LenverVisualFoundation.Typography.fieldLabel)
+                    .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+                    .accessibilityHidden(true)
+
                 CurrencyAmountTextField(
                     digits: $amountDigits,
                     transactionType: transactionType,
                     replaceDigits: replaceAmountDigits
                 )
                 .frame(maxWidth: .infinity)
-            } label: {
-                Text("Amount")
+                .frame(minHeight: 44)
+                .padding(LenverVisualFoundation.Spacing.content)
+                .background(
+                    LenverVisualFoundation.Palette.moneySurface,
+                    in: RoundedRectangle(
+                        cornerRadius: LenverVisualFoundation.Radius.group,
+                        style: .continuous
+                    )
+                )
             }
 
             Picker("Transaction type", selection: $transactionType) {
@@ -40,35 +52,53 @@ struct CreateTransactionFormSections: View {
                     amountValidationError.message,
                     systemImage: "exclamationmark.circle.fill"
                 )
-                .foregroundStyle(.red)
+                .foregroundStyle(LenverVisualFoundation.Palette.error)
                 .accessibilityIdentifier("createTransaction.status")
             }
         }
         .disabled(isDisabled)
 
         Section {
-            ZStack(alignment: .topLeading) {
-                LimitedTextEditor(
-                    text: $descriptionText,
-                    characterLimit: CreateTransactionViewModel
-                        .descriptionCharacterLimit
-                )
-                .frame(maxWidth: .infinity)
-                .frame(
-                    minHeight: LimitedTextEditor.boundedHeight(
-                        for: descriptionLineHeight
-                    ),
-                    maxHeight: LimitedTextEditor.boundedHeight(
-                        for: descriptionLineHeight
+            VStack(alignment: .leading, spacing: LenverVisualFoundation.Spacing.field) {
+                Text("Description (optional)")
+                    .font(LenverVisualFoundation.Typography.fieldLabel)
+                    .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+                    .accessibilityHidden(true)
+
+                ZStack(alignment: .topLeading) {
+                    LimitedTextEditor(
+                        text: $descriptionText,
+                        characterLimit: CreateTransactionViewModel
+                            .descriptionCharacterLimit
+                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(
+                        minHeight: LimitedTextEditor.boundedHeight(
+                            for: descriptionLineHeight
+                        ),
+                        maxHeight: LimitedTextEditor.boundedHeight(
+                            for: descriptionLineHeight
+                        )
+                    )
+
+                    if descriptionText.isEmpty {
+                        Text("Add a description")
+                            .font(LenverVisualFoundation.Typography.body)
+                            .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+                            .padding(.top, 2)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, LenverVisualFoundation.Spacing.content)
+                .padding(.vertical, 12)
+                .background(
+                    LenverVisualFoundation.Palette.groupedSurface,
+                    in: RoundedRectangle(
+                        cornerRadius: LenverVisualFoundation.Radius.field,
+                        style: .continuous
                     )
                 )
-
-                if descriptionText.isEmpty {
-                    Text("Description (optional)")
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)
-                        .allowsHitTesting(false)
-                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(
@@ -107,7 +137,7 @@ struct TransactionFeedbackView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label(LocalizedStringKey(title), systemImage: "exclamationmark.triangle.fill")
                     .font(.headline)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(LenverVisualFoundation.Palette.error)
 
                 Text(LocalizedStringKey(message))
             }
@@ -119,7 +149,6 @@ struct TransactionFeedbackView: View {
 
 struct TransactionSuccessSummaryView: View {
     let snapshot: CreateTransactionSuccessSnapshot
-    @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -128,14 +157,12 @@ struct TransactionSuccessSummaryView: View {
                 systemImage: "checkmark.circle.fill"
             )
             .font(.headline)
-            .foregroundStyle(.green)
+            .foregroundStyle(LenverVisualFoundation.Palette.success)
 
             LabeledContent("Amount") {
-                Text(
-                    CreateTransactionInputNormalizer.formattedBRLAmount(
-                        from: String(snapshot.amountMinor),
-                        locale: locale
-                    )
+                LenverMoneyText(
+                    minorUnits: String(snapshot.amountMinor),
+                    sign: snapshot.type.amountPresentationSign
                 )
             }
 
@@ -192,8 +219,9 @@ struct CreateTransactionActionButton: View {
                 Text(LocalizedStringKey(isDone ? "Done" : state.primaryActionTitle))
             }
             .frame(maxWidth: .infinity)
+            .foregroundStyle(LenverVisualFoundation.Palette.actionLabel)
         }
-        .buttonStyle(.glassProminent)
+        .buttonStyle(.borderedProminent)
         .controlSize(.large)
         .disabled(state.isPrimaryActionDisabled)
         .accessibilityLabel(Text(LocalizedStringKey(isDone ? "Done" : state.primaryActionAccessibilityLabel)))

@@ -216,13 +216,18 @@ struct MvpAccountView: View {
                         ContentUnavailableView.search(text: viewModel.historySearch)
                     }
                     ForEach(historyGroups(summary: summary)) { group in
-                        Section(group.title) {
+                        Section {
                             ForEach(group.entries) { entry in
                                 NavigationLink(value: entry.id) {
-                                    historyRow(entry, zone: referenceZone(summary))
+                                    historyRow(entry, zone: referenceZone(summary), includesSectionDate: true)
                                 }
                                 .accessibilityIdentifier("mvp.history.entry")
                             }
+                        } header: {
+                            Text(group.title)
+                                .font(.headline)
+                                .foregroundStyle(LenverVisualFoundation.Palette.moneyText)
+                                .textCase(nil)
                         }
                     }
                     if viewModel.historyLoading && viewModel.entries.isEmpty {
@@ -236,6 +241,12 @@ struct MvpAccountView: View {
                     stateMessage
                 }
             }
+            .searchable(
+                text: $viewModel.historySearch,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: Text("Buscar por descrição")
+            )
+            .accessibilityIdentifier("mvp.history.list")
             .privacySensitive()
             .navigationTitle("Movimentações")
             .navigationDestination(for: UUID.self) { entryID in
@@ -320,6 +331,9 @@ struct MvpAccountView: View {
                 Section {
                     Text("Você ainda não tem uma conta pessoal ativa.")
                     Button("Abrir conta pessoal em reais") { isOpening = true }
+                        .buttonStyle(.borderedProminent)
+                        .tint(LenverVisualFoundation.Palette.action)
+                        .foregroundStyle(LenverVisualFoundation.Palette.actionLabel)
                         .disabled(!viewModel.canWrite)
                 }
                 if !summary.legacyAccounts.isEmpty {
@@ -338,6 +352,9 @@ struct MvpAccountView: View {
                 Text("Saldo indisponível. Esta conta ainda não tem uma base confirmada.")
                 if summary.legacyAdoptionAvailable == true, summary.account != nil, !isOpening {
                     Button("Definir base para esta conta") { isOpening = true }
+                        .buttonStyle(.borderedProminent)
+                        .tint(LenverVisualFoundation.Palette.action)
+                        .foregroundStyle(LenverVisualFoundation.Palette.actionLabel)
                         .disabled(!viewModel.canWrite)
                 }
                 Button("Voltar à conta pessoal") {
@@ -361,8 +378,11 @@ struct MvpAccountView: View {
                 if viewModel.hasPendingBaseChange {
                     Text("Saldo indisponível enquanto o envio aguarda confirmação.")
                 } else if let balance = summary.balanceMinor {
-                    Text(MvpAccountViewModel.money(balance))
-                        .font(.title2.monospacedDigit())
+                    LenverMoneyText(
+                        minorUnits: balance,
+                        sign: "",
+                        font: .largeTitle.weight(.semibold)
+                    )
                         .accessibilityIdentifier("mvp.account.balance")
                 }
                 Text("Consultado em \(dateLabel(summary.asOf.date, in: referenceZone(summary)))")
@@ -375,12 +395,18 @@ struct MvpAccountView: View {
                         difference: check.originalDifferenceMinor
                     )
                     Button("Registrar movimentação") { viewModel.startTransaction() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(LenverVisualFoundation.Palette.action)
+                        .foregroundStyle(LenverVisualFoundation.Palette.actionLabel)
                         .disabled(!viewModel.canWrite)
                 }
             }
             Section {
                 if viewModel.checkReceipt == nil {
                     Button("Registrar movimentação") { viewModel.startTransaction() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(LenverVisualFoundation.Palette.action)
+                        .foregroundStyle(LenverVisualFoundation.Palette.actionLabel)
                         .disabled(!viewModel.canWrite)
                 }
                 if let base = summary.base {
@@ -388,6 +414,8 @@ struct MvpAccountView: View {
                         viewModel.editCheck()
                         checkBase = base
                     }
+                    .buttonStyle(.borderless)
+                    .tint(LenverVisualFoundation.Palette.action)
                     .disabled(!viewModel.canWrite)
                 }
                 if let accountID = summary.account?.id {
@@ -533,45 +561,62 @@ struct MvpAccountView: View {
                 movementsPath.removeAll()
                 selectedTab = 1
             }
+                .buttonStyle(.borderless)
+                .tint(LenverVisualFoundation.Palette.action)
                 .accessibilityIdentifier("mvp.history.open")
         }
     }
 
     private func historyFilters(summary: MvpAccountSummary) -> some View {
         let referenceZone = referenceZone(summary)
-        return Section("Filtros") {
-            TextField("Buscar descrição", text: $viewModel.historySearch)
-                .submitLabel(.search)
-                .accessibilityIdentifier("mvp.history.search")
-            Picker("Tipo", selection: $viewModel.historyType) {
-                Text("Todas").tag(MvpAccountViewModel.HistoryType.all)
-                Text("Receitas").tag(MvpAccountViewModel.HistoryType.income)
-                Text("Despesas").tag(MvpAccountViewModel.HistoryType.expense)
+        return Group {
+            Section("Período") {
+                if summary.base != nil && viewModel.historyStartDate == nil && viewModel.historyEndDate == nil {
+                    Text("Todas as datas")
+                        .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+                }
+                if summary.base != nil {
+                    if viewModel.historyStartDate != nil {
+                        historyDatePicker("Data inicial", selection: historyStartBinding, zone: referenceZone,
+                                          identifier: "mvp.history.startDate")
+                        Button("Remover data inicial") { viewModel.historyStartDate = nil }
+                            .tint(LenverVisualFoundation.Palette.action)
+                    } else {
+                        Button("Filtrar a partir de") { updateHistoryStart(.now) }
+                            .tint(LenverVisualFoundation.Palette.action)
+                    }
+                    if viewModel.historyEndDate != nil {
+                        historyDatePicker("Data final", selection: historyEndBinding, zone: referenceZone,
+                                          identifier: "mvp.history.endDate")
+                        Button("Remover data final") { viewModel.historyEndDate = nil }
+                            .tint(LenverVisualFoundation.Palette.action)
+                    } else {
+                        Button("Filtrar até") { updateHistoryEnd(.now) }
+                            .tint(LenverVisualFoundation.Palette.action)
+                    }
+                } else {
+                    Text("O período fica disponível após confirmar a zona de referência da conta.")
+                        .font(.footnote)
+                }
             }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("mvp.history.type")
-            if summary.base != nil {
-                if viewModel.historyStartDate != nil {
-                    historyDatePicker("Data inicial", selection: historyStartBinding, zone: referenceZone,
-                                      identifier: "mvp.history.startDate")
-                    Button("Remover data inicial") { viewModel.historyStartDate = nil }
-                } else {
-                    Button("Filtrar a partir de") { updateHistoryStart(.now) }
+            Section {
+                Picker("Tipo", selection: $viewModel.historyType) {
+                    Text("Todas").tag(MvpAccountViewModel.HistoryType.all)
+                    Text("Receitas").tag(MvpAccountViewModel.HistoryType.income)
+                    Text("Despesas").tag(MvpAccountViewModel.HistoryType.expense)
                 }
-                if viewModel.historyEndDate != nil {
-                    historyDatePicker("Data final", selection: historyEndBinding, zone: referenceZone,
-                                      identifier: "mvp.history.endDate")
-                    Button("Remover data final") { viewModel.historyEndDate = nil }
-                } else {
-                    Button("Filtrar até") { updateHistoryEnd(.now) }
-                }
-            } else {
-                Text("O período fica disponível após confirmar a zona de referência da conta.")
-                    .font(.footnote)
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .tint(LenverVisualFoundation.Palette.action)
+                .accessibilityIdentifier("mvp.history.type")
             }
             if viewModel.historyType != .all || viewModel.historyStartDate != nil ||
-                viewModel.historyEndDate != nil || !viewModel.historySearch.isEmpty {
-                Button("Limpar filtros", action: viewModel.clearHistoryFilters)
+                viewModel.historyEndDate != nil {
+                Section {
+                    Button("Limpar filtros", action: viewModel.clearHistoryFilters)
+                        .buttonStyle(.borderless)
+                        .tint(LenverVisualFoundation.Palette.action)
+                }
             }
         }
     }
@@ -581,6 +626,7 @@ struct MvpAccountView: View {
     ) -> some View {
         let picker = DatePicker(title, selection: selection, displayedComponents: .date)
             .environment(\.timeZone, zone)
+            .tint(LenverVisualFoundation.Palette.action)
 
         return Group {
             if horizontalSizeClass == .compact && dynamicTypeSize.isAccessibilitySize {
@@ -672,31 +718,88 @@ struct MvpAccountView: View {
         return referenceZone(summary)
     }
 
-    private func historyRow(_ entry: MvpHistoryEntry, zone: TimeZone) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            let income = entry.type == .income
-            Text(income ? "Receita" : "Despesa")
-            Text(income
-                ? "+\(MvpAccountViewModel.money(entry.amountMinor))"
-                : MvpAccountViewModel.money("-\(entry.amountMinor)"))
-                .monospacedDigit()
-            if let day = entry.occurrenceDay {
-                let localizedDay = MvpRecoveryTime.occurrenceDayLabel(day, in: zone, locale: locale)
-                Text("Dia \(localizedDay), sem hora informada")
-            } else if let occurredAt = entry.occurredAt {
-                Text(dateLabel(occurredAt.date, in: zone))
+    private func historyRow(
+        _ entry: MvpHistoryEntry,
+        zone: TimeZone,
+        includesSectionDate: Bool = false
+    ) -> some View {
+        let amountSign = entry.type == .income ? "+" : "−"
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    movementTitle(entry)
+                    movementSupportingText(entry, zone: zone, includesSectionDate: includesSectionDate)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                LenverMoneyText(minorUnits: entry.amountMinor, sign: amountSign)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            if let description = entry.description { Text(description) }
-            if entry.auditAction == "invalidate" { Text("Invalidado, sem efeito no saldo") }
-            if entry.auditAction == "correct" { Text("Corrigido") }
-            switch entry.coverage {
-            case .covered: EmptyView()
-            case .beforeBase: Text("Anterior ao início da cobertura")
-            case .afterCut: Text("Posterior ao horário consultado")
-            case .noBase: Text("Conta sem base confirmada")
+
+            VStack(alignment: .leading, spacing: 4) {
+                movementTitle(entry)
+                LenverMoneyText(minorUnits: entry.amountMinor, sign: amountSign)
+                movementSupportingText(entry, zone: zone, includesSectionDate: includesSectionDate)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func movementTitle(_ entry: MvpHistoryEntry) -> Text {
+        if let description = entry.description, !description.isEmpty {
+            return Text(description)
+        }
+        return Text(entry.type == .income ? "Receita" : "Despesa")
+    }
+
+    @ViewBuilder
+    private func movementSupportingText(
+        _ entry: MvpHistoryEntry,
+        zone: TimeZone,
+        includesSectionDate: Bool
+    ) -> some View {
+        if let day = entry.occurrenceDay {
+            let localizedDay = MvpRecoveryTime.occurrenceDayLabel(day, in: zone, locale: locale)
+            Text(includesSectionDate ? "Sem hora informada" : "Dia \(localizedDay), sem hora informada")
+                .font(.subheadline)
+                .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+        } else if let occurredAt = entry.occurredAt {
+            if includesSectionDate {
+                let format = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: zone)
+                Text(occurredAt.date.formatted(format))
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+            } else {
+                Text(dateLabel(occurredAt.date, in: zone))
+                    .font(.subheadline)
+                    .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+            }
+        }
+        if entry.auditAction == "invalidate" {
+            Text("Invalidado, sem efeito no saldo")
+                .font(.footnote)
+                .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+        }
+        if entry.auditAction == "correct" {
+            Text("Corrigido")
+                .font(.footnote)
+                .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+        }
+        switch entry.coverage {
+        case .covered: EmptyView()
+        case .beforeBase:
+            Text("Anterior ao início da cobertura")
+                .font(.footnote)
+                .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+        case .afterCut:
+            Text("Posterior ao horário consultado")
+                .font(.footnote)
+                .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+        case .noBase:
+            Text("Conta sem base confirmada")
+                .font(.footnote)
+                .foregroundStyle(LenverVisualFoundation.Palette.secondaryText)
+        }
     }
 
     @ViewBuilder
