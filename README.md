@@ -4,7 +4,13 @@ The native SwiftUI client for Lenver, a personal finance project focused on reco
 
 The published source includes email/password authentication, Sign in with Apple, explicit account linking, and idempotent transaction creation. The I1–I5 account journey is enabled in DeviceDevelopment and non-Debug staging builds, and can be explicitly enabled in Debug staging. It is not enabled by the production environment. It covers a BRL opening balance, account history, dated balance checks, retroactive expense recovery, and audited corrections.
 
-## Source checkpoint · 10 December 2026
+## Source checkpoint · 18 December 2026
+
+[iOS PR #17](https://github.com/lenver-hq/lenver-ios/pull/17) is merged at [`c7c18ff`](https://github.com/lenver-hq/lenver-ios/commit/c7c18ff9116fb266aaa724c2629a20991dc5ece8). It adds the native visual foundation across transaction entry, Home, and history. The PR records a focused I1B recovery run on an iPhone 17 Pro simulator with iOS 26.5 (1 passed, 0 failed, 0 skipped), plus scoped appearance, Dynamic Type, contrast, and VoiceOver checks. At XXXL, the history search bar partially obscures a transaction description; its full accessibility label remains available. See [accessibility audit limitations](docs/ACCESSIBILITY_AUDIT_LIMITATIONS.md) for the scope and limits.
+
+This is source integration and reported simulator evidence. It does not establish Product acceptance, comprehensive accessibility conformance, physical-device validation, Release readiness, or distribution authorization. The backend recovery status remains V6B 38/39, D09 0/2, with V7 not started; see the [current engineering record](https://github.com/lenver-hq/lenver-docs/blob/main/architecture/eng01/delivery-and-verification.md).
+
+### Historical source checkpoint · 10 December 2026
 
 [iOS PR #15](https://github.com/lenver-hq/lenver-ios/pull/15) is merged into `main`. The reported focal V3 detail audits passed on iPhone and iPad; the V44B Home audit on iPad and movement-detail audit on iPhone also passed. These checks include scoped known-issue baselines; see [accessibility audit limitations](docs/ACCESSIBILITY_AUDIT_LIMITATIONS.md). They do not establish full accessibility conformance, physical Release acceptance, integrated V6-B acceptance or distribution authorization.
 

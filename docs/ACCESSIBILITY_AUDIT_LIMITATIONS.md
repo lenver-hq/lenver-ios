@@ -1,5 +1,11 @@
 # Dynamic Type audit limits
 
+## Post-merge focal evidence · 18 December 2026
+
+[iOS PR #17](https://github.com/lenver-hq/lenver-ios/pull/17) records a focused I1B recovery run on an iPhone 17 Pro simulator with iOS 26.5 (1 passed, 0 failed, 0 skipped), along with validation of transaction entry in Light Mode, Dark Mode, and XXXL Dynamic Type; history filtering in both appearance modes; and VoiceOver announcements in en-US at the default text size on an iOS 27.2 simulator. The PR also records timestamp contrast ratios of 20.75:1 in Light Mode and 15.03:1 in Dark Mode.
+
+At XXXL Dynamic Type, the history search bar partially obscures a transaction description, although its complete accessibility label remains available. These scoped simulator results do not establish comprehensive accessibility conformance or physical-device behavior. Product acceptance and Release gates remain separate.
+
 ## Focal validation
 
 `testV44BMovementDetailDynamicTypeAuditAtAX5` runs only on iPhone; `testV44BHomeDynamicTypeAuditAtAX5` runs only on iPad. Both use `UIDevice.current.userInterfaceIdiom`, audit one named screen at XXXL, and retain a screenshot. Their exact baselines are screen- and device-specific: zero known issues on the isolated iPhone movement-detail audit; one on the iPhone V3 movement detail; and three on iPad screens with the native `TabView` visible. The V3 iPad movement-detail baseline is three because the same three tab labels remain in that screen hierarchy. A/B isolation maps one exact, elementless `UILabel` warning to each native tab title. Each baseline is passed explicitly to the audit, so a known issue disappearing or an extra identical issue appearing fails.
