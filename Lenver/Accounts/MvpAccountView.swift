@@ -243,7 +243,9 @@ struct MvpAccountView: View {
             }
             .searchable(
                 text: $viewModel.historySearch,
-                placement: .navigationBarDrawer(displayMode: .always),
+                placement: .navigationBarDrawer(
+                    displayMode: dynamicTypeSize.isAccessibilitySize ? .automatic : .always
+                ),
                 prompt: Text("Buscar por descrição")
             )
             .accessibilityIdentifier("mvp.history.list")

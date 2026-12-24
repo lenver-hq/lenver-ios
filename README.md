@@ -10,6 +10,17 @@ The published source includes email/password authentication, Sign in with Apple,
 
 This is source integration and reported simulator evidence. It does not establish Product acceptance, comprehensive accessibility conformance, physical-device validation, Release readiness, or distribution authorization. The backend recovery status remains V6B 38/39, D09 0/2, with V7 not started; see the [current engineering record](https://github.com/lenver-hq/lenver-docs/blob/main/architecture/eng01/delivery-and-verification.md).
 
+### Local History accessibility candidate · 23 December 2026
+
+Candidate `1df46a6` uses automatic native search placement at accessibility
+text sizes and keeps the standard-size placement. Focused simulator checks
+passed in English and Brazilian Portuguese, Light and Dark, on iOS 26.5 and
+27.3. VoiceOver automation ran on 27.3 only. Manual speech, focus and navigation
+on iOS 26.5 remain unverified, so final accessibility acceptance is NO-GO.
+The focused results do not establish a signed StagingRelease Archive, physical
+iPhone acceptance or TestFlight authorization. See the
+[accessibility audit limits](docs/ACCESSIBILITY_AUDIT_LIMITATIONS.md).
+
 ### Historical source checkpoint · 10 December 2026
 
 [iOS PR #15](https://github.com/lenver-hq/lenver-ios/pull/15) is merged into `main`. The reported focal V3 detail audits passed on iPhone and iPad; the V44B Home audit on iPad and movement-detail audit on iPhone also passed. These checks include scoped known-issue baselines; see [accessibility audit limitations](docs/ACCESSIBILITY_AUDIT_LIMITATIONS.md). They do not establish full accessibility conformance, physical Release acceptance, integrated V6-B acceptance or distribution authorization.

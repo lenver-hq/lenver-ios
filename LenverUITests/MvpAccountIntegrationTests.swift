@@ -553,6 +553,46 @@ final class MvpAccountIntegrationTests: XCTestCase {
             of: #"[-−]\s*(?:r\$\s*)?55\b|\b(?:minus|negative|expense|debit)\b"#, options: .regularExpression
         ), "VoiceOver must identify the movement as an expense.")
     }
+
+    @MainActor
+    func testVoiceOverReadsSearchBeforeMovementAtXXXLAgainstLoopbackAPI() throws {
+        guard #available(iOS 27.0, *) else {
+            throw XCTSkip("VoiceOver automation requires iOS 27.")
+        }
+        let app = try launchV234Fixture(englishUnitedStates: true)
+        let movementsTab = app.buttons.matching(identifier: "mvp.tab.movements").firstMatch
+        tap(movementsTab)
+
+        let search = revealHistorySearchField(app, label: "Search by description")
+        tap(search)
+        search.typeText("V234\n")
+        XCTAssertTrue(v234Expense(app).waitForExistence(timeout: 10))
+
+        let service = XCUIDevice.shared.voiceOverService
+        try service.enable()
+        defer { try? service.disable() }
+        var current = try service.currentSpeech().utterance
+        var speech = [current]
+        for _ in 0..<80 {
+            if current.localizedCaseInsensitiveContains("Padaria V234") { break }
+            current = try service.moveForward().utterance
+            speech.append(current)
+        }
+
+        let spokenSequence = speech.joined(separator: "\n")
+        let attachment = XCTAttachment(string: spokenSequence)
+        attachment.name = "VoiceOver — busca antes da movimentação, XXXL en-US"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let searchPosition = try XCTUnwrap(spokenSequence.range(
+            of: "Search field", options: .caseInsensitive
+        ))
+        let movementPosition = try XCTUnwrap(spokenSequence.range(
+            of: "Padaria V234", options: .caseInsensitive
+        ))
+        XCTAssertLessThan(searchPosition.lowerBound, movementPosition.lowerBound)
+    }
 #endif
 
     @MainActor
@@ -617,6 +657,100 @@ final class MvpAccountIntegrationTests: XCTestCase {
         XCTAssertEqual(search.value as? String, "V234")
         show(app, expense)
         XCTAssertTrue(expense.isHittable)
+    }
+
+    @MainActor
+    func testHistorySearchAndDescriptionRemainSeparateAtXXXL_ptBRAgainstLoopbackAPI() throws {
+        try verifyHistorySearchAndDescriptionAtXXXL(englishUnitedStates: false)
+    }
+
+    @MainActor
+    func testHistorySearchAndDescriptionRemainSeparateAtXXXL_enUSAgainstLoopbackAPI() throws {
+        try verifyHistorySearchAndDescriptionAtXXXL(englishUnitedStates: true)
+    }
+
+    @MainActor
+    private func verifyHistorySearchAndDescriptionAtXXXL(englishUnitedStates: Bool) throws {
+        let app = try launchV234Fixture(englishUnitedStates: englishUnitedStates)
+        let movementsTab = app.tabBars.buttons.containing(.image, identifier: "list.bullet").firstMatch
+        tap(movementsTab)
+        XCTAssertTrue(movementsTab.isSelected)
+
+        let searchLabel = englishUnitedStates ? "Search by description" : "Buscar por descrição"
+        let search = revealHistorySearchField(app, label: searchLabel)
+        let entry = app.descendants(matching: .any).matching(identifier: "mvp.history.entry")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Padaria V234")).firstMatch
+        let movementEntries = app.descendants(matching: .any).matching(identifier: "mvp.history.entry")
+        XCTAssertEqual(search.label, searchLabel)
+        let localeName = englishUnitedStates ? "en-US" : "pt-BR"
+        attachScreen(app, named: "Histórico XXXL \(localeName) — busca nativa")
+        attachHierarchy(app, named: "Histórico XXXL \(localeName) — busca nativa")
+
+        var searchOverlapsMovement = false
+        for _ in 0..<8 {
+            if search.isHittable {
+                let searchFrame = search.frame
+                for movement in movementEntries.allElementsBoundByIndex where movement.exists {
+                    let movementFrame = movement.frame
+                    guard movementFrame.width > 0, movementFrame.height > 0 else { continue }
+                    if searchFrame.intersects(movementFrame) {
+                        searchOverlapsMovement = true
+                        attachScreen(app, named: "Busca XXXL intersecta movimentação \(localeName)")
+                        attachHierarchy(app, named: "Busca XXXL intersecta movimentação \(localeName)")
+                        break
+                    }
+                }
+            }
+            if entry.exists && entry.isHittable && app.frame.contains(entry.frame) { break }
+            app.swipeUp()
+        }
+        XCTAssertFalse(
+            searchOverlapsMovement,
+            "The visible native search field must not overlap any movement description at XXXL."
+        )
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        XCTAssertTrue(entry.isHittable, "The complete movement description must remain visible at XXXL.")
+        XCTAssertTrue(app.frame.contains(entry.frame), "The movement description must be fully on screen at XXXL.")
+        attachScreen(app, named: "Histórico XXXL \(localeName) — descrição visível sem sobreposição")
+        attachHierarchy(app, named: "Histórico XXXL \(localeName) — descrição visível sem sobreposição")
+
+        XCTAssertTrue(normalizedAccessibleText(entry).contains("Padaria V234"))
+
+        for _ in 0..<8 where !search.isHittable { app.swipeDown() }
+        XCTAssertTrue(search.isHittable, "The native search field must remain reachable after scrolling.")
+        tap(search)
+        search.typeText("Padaria\n")
+        XCTAssertTrue(
+            scrollHistoryEntryFullyIntoView(app, entry),
+            "The filtered movement description must be fully visible after scrolling."
+        )
+        XCTAssertTrue(normalizedAccessibleText(entry).contains(englishUnitedStates ? "55.00" : "55,00"))
+        XCTAssertTrue(entry.isHittable)
+        XCTAssertTrue(app.frame.contains(entry.frame), "The filtered movement description must remain fully visible at XXXL.")
+        tap(entry)
+        XCTAssertTrue(app.staticTexts["mvp.history.canonicalID"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    private func revealHistorySearchField(_ app: XCUIApplication, label: String) -> XCUIElement {
+        let search = app.searchFields[label]
+        for _ in 0..<8 where !search.isHittable { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "The native search field must be reachable after scrolling.")
+        XCTAssertTrue(search.isHittable, "The native search field must be hittable after scrolling.")
+        return search
+    }
+
+    @MainActor
+    private func scrollHistoryEntryFullyIntoView(
+        _ app: XCUIApplication,
+        _ entry: XCUIElement,
+        maxSwipes: Int = 8
+    ) -> Bool {
+        for _ in 0..<maxSwipes {
+            if entry.exists && entry.isHittable && app.frame.contains(entry.frame) { return true }
+            app.swipeUp()
+        }
+        return entry.exists && entry.isHittable && app.frame.contains(entry.frame)
     }
 
     @MainActor
@@ -1028,6 +1162,11 @@ final class MvpAccountIntegrationTests: XCTestCase {
             throw XCTSkip("Requires a fresh synthetic holder on a disposable loopback API.")
         }
         continueAfterFailure = false
+#if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            try? XCUIDevice.shared.voiceOverService.disable()
+        }
+#endif
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["-local-identity"]
@@ -1046,13 +1185,21 @@ final class MvpAccountIntegrationTests: XCTestCase {
         XCTAssertFalse(app.buttons["identity.open"].exists)
         XCTAssertFalse(app.staticTexts["mvp.account.balance"].exists)
         let emailField = app.textFields[englishUnitedStates ? "Email" : "E-mail"]
-        tap(emailField)
+        focusV234TextField(emailField, in: app)
         emailField.typeText(email)
         let passwordField = app.secureTextFields[englishUnitedStates ? "Password" : "Senha"]
-        tap(passwordField)
+        focusV234TextField(passwordField, in: app)
         passwordField.typeText("disposable interface password")
         tap(submit)
         return app
+    }
+
+    @MainActor
+    private func focusV234TextField(_ field: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertTrue(field.isHittable)
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "The text field must receive keyboard focus.")
     }
 
     @MainActor

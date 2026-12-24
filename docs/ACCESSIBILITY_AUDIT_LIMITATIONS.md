@@ -1,5 +1,20 @@
 # Dynamic Type audit limits
 
+## History search candidate · 23 December 2026
+
+Candidate `1df46a6` changes native search placement to automatic at
+accessibility text sizes. The standard-size placement remains always visible.
+Focused simulator runs covered English and Brazilian Portuguese in Light and
+Dark at XXXL on iOS 26.5 and 27.3. Each 26.5 appearance passed two localized
+cases with zero skips. Each 27.3 appearance passed both localized cases and
+the automated VoiceOver case with zero skips. A controlled comparison with
+always-visible placement reproduced the overlap on iOS 26.5.
+
+The manual iOS 26.5 attempt established that VoiceOver was enabled. App speech,
+focus order and navigation were not observed. Final accessibility acceptance
+remains NO-GO until that manual gate is completed. The five previously failing unit tests were resolved by local signing. All 15 unit tests passed with the required Keychain entitlement. These results do not establish
+physical Release acceptance or TestFlight authorization.
+
 ## Post-merge focal evidence · 18 December 2026
 
 [iOS PR #17](https://github.com/lenver-hq/lenver-ios/pull/17) records a focused I1B recovery run on an iPhone 17 Pro simulator with iOS 26.5 (1 passed, 0 failed, 0 skipped), along with validation of transaction entry in Light Mode, Dark Mode, and XXXL Dynamic Type; history filtering in both appearance modes; and VoiceOver announcements in en-US at the default text size on an iOS 27.2 simulator. The PR also records timestamp contrast ratios of 20.75:1 in Light Mode and 15.03:1 in Dark Mode.
