@@ -44,9 +44,9 @@ nonisolated enum CreateTransactionDisplayError: Error, Equatable, Sendable {
     var message: String {
         switch self {
         case .invalidAmount:
-            "Enter an amount."
+            String(localized: "Enter an amount.")
         case .zeroAmount:
-            "The amount must be greater than zero."
+            String(localized: "The amount must be greater than zero.")
         case let .idempotencyConflict(message):
             message ?? "This submission conflicts with an earlier transaction request."
         case let .requestRejected(message):

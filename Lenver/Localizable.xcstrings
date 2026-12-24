@@ -3932,7 +3932,6 @@
       }
     },
     "Enter an amount." : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5649,6 +5648,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nenhuma sugestão para o valor e o dia informados."
+          }
+        }
+      }
+    },
+    "New Transaction" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Transaction"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nova movimentação"
           }
         }
       }
@@ -8897,7 +8912,6 @@
       }
     },
     "The amount must be greater than zero." : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
