@@ -135,7 +135,7 @@ struct CreateTransactionView: View {
             .frame(maxWidth: Self.contentMaxWidth)
             .frame(maxWidth: .infinity)
             .background(LenverVisualFoundation.Palette.canvas)
-            .navigationTitle(LocalizedStringKey(onClose == nil ? "Create Transaction" : "Registrar movimentação"))
+            .navigationTitle(onClose == nil ? Text("Create Transaction") : Text("New Transaction"))
             .navigationBarTitleDisplayMode(
                 dynamicTypeSize.isAccessibilitySize ? .inline : .large
             )

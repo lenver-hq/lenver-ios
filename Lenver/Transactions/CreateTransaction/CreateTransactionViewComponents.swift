@@ -43,7 +43,7 @@ struct CreateTransactionFormSections: View {
             }
             .pickerStyle(.segmented)
             .accessibilityLabel("Transaction type")
-            .accessibilityValue("\(transactionType.displayName) selected")
+            .accessibilityValue(Text("\(Text(LocalizedStringKey(transactionType.displayName))) selected"))
             .accessibilityHint("Choose whether this transaction is money spent or money received.")
             .accessibilityIdentifier("createTransaction.type")
         } footer: {
