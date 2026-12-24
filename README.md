@@ -4,6 +4,8 @@ The native SwiftUI client for Lenver, a personal finance project focused on reco
 
 The published source includes email/password authentication, Sign in with Apple, explicit account linking, and idempotent transaction creation. The I1–I5 account journey is enabled in DeviceDevelopment and non-Debug staging builds, and can be explicitly enabled in Debug staging. It is not enabled by the production environment. It covers a BRL opening balance, account history, dated balance checks, retroactive expense recovery, and audited corrections.
 
+[Read the Lenver case study](https://github.com/lenver-hq/lenver-docs/blob/main/case-studies/lenver/README.md)
+
 ## Source checkpoint · 18 December 2026
 
 [iOS PR #17](https://github.com/lenver-hq/lenver-ios/pull/17) is merged at [`c7c18ff`](https://github.com/lenver-hq/lenver-ios/commit/c7c18ff9116fb266aaa724c2629a20991dc5ece8). It adds the native visual foundation across transaction entry, Home, and history. The PR records a focused I1B recovery run on an iPhone 17 Pro simulator with iOS 26.5 (1 passed, 0 failed, 0 skipped), plus scoped appearance, Dynamic Type, contrast, and VoiceOver checks. At XXXL, the history search bar partially obscures a transaction description; its full accessibility label remains available. See [accessibility audit limitations](docs/ACCESSIBILITY_AUDIT_LIMITATIONS.md) for the scope and limits.
@@ -17,9 +19,22 @@ text sizes and keeps the standard-size placement. Focused simulator checks
 passed in English and Brazilian Portuguese, Light and Dark, on iOS 26.5 and
 27.3. VoiceOver automation ran on 27.3 only. Manual speech, focus and navigation
 on iOS 26.5 remain unverified, so final accessibility acceptance is NO-GO.
-The focused results do not establish a signed StagingRelease Archive, physical
-iPhone acceptance or TestFlight authorization. See the
+The focused simulator results do not establish a signed StagingRelease Archive,
+physical iPhone acceptance or TestFlight authorization. See the
 [accessibility audit limits](docs/ACCESSIBILITY_AUDIT_LIMITATIONS.md).
+
+### StagingRelease archive and device launch · 24 December 2026
+
+The signed StagingRelease Archive for candidate `af21d06` passed local
+signature verification and matched its provisioning profile. The archived
+app used `com.ferrari.lenver.staging` with the staging environment and
+Sign in with Apple entitlement. Physical-device launch was approved.
+
+This result covers signing and launch. Manual VoiceOver on the minimum
+runtime, full physical-device Release acceptance, isolated staging admission,
+and authorized TestFlight upload remain open. The focal integrated financial
+journey was blocked during synthetic registration, so it has no functional GO.
+Production restore and promotion remain separate gates.
 
 ### Historical source checkpoint · 10 December 2026
 
