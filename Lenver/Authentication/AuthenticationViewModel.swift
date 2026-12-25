@@ -8,6 +8,10 @@ final class AuthenticationViewModel {
     var email = ""
     var password = ""
     private(set) var state: AuthenticationViewState = .restoring
+    private var authenticatedGeneration: Int?
+    var documentSessionGeneration: Int? {
+        state == .authenticated ? authenticatedGeneration : nil
+    }
     private(set) var identityStatus: IdentityStatus?
     private(set) var identityGeneration: Int?
     private(set) var remoteSignOutPending = false
@@ -138,7 +142,7 @@ final class AuthenticationViewModel {
                 password = ""
                 await loadIdentity(generation: generation + 1)
                 guard await isCurrent(operationID, generation: generation + 1) else { return }
-                state = .authenticated
+                establishAuthenticatedSession(generation: generation + 1)
             case let .link(linkSession):
                 if usesIdentityV1 {
                     pendingAppleLink = (authorization, linkPassword)
@@ -192,9 +196,12 @@ final class AuthenticationViewModel {
         guard current else {
             abandonApple()
             linkingState = .none
-            let authenticated = (try? await session.restore()) == true
-            guard activeOperationID == nil else { return false }
-            state = authenticated ? .authenticated : .unauthenticated
+            let generation = await session.currentGeneration()
+            _ = try? await session.restore()
+            let authenticated = await session.hasActiveSession(generation: generation)
+            guard await session.isCurrent(generation), activeOperationID == nil else { return false }
+            if authenticated { establishAuthenticatedSession(generation: generation) }
+            else { state = .unauthenticated }
             return false
         }
         return true
@@ -295,8 +302,13 @@ final class AuthenticationViewModel {
             let generation = await session.currentGeneration()
             await loadIdentity(generation: generation)
             guard activeOperationID == nil else { return }
-            state = await session.hasActiveSession(generation: generation)
-                ? .authenticated : .failure(.sessionExpired)
+            let authenticated = await session.hasActiveSession(generation: generation)
+            guard activeOperationID == nil else { return }
+            if authenticated {
+                establishAuthenticatedSession(generation: generation)
+            } else {
+                state = .failure(.sessionExpired)
+            }
         }
         catch { state = .failure(Self.displayError(for: error)) }
     }
@@ -557,7 +569,7 @@ final class AuthenticationViewModel {
             let generation = await session.currentGeneration()
             await loadIdentity(generation: generation)
             guard activeOperationID == operationID, await session.isCurrent(generation) else { return }
-            state = .authenticated
+            establishAuthenticatedSession(generation: generation)
             if !usesIdentityV1, passwordRequired, linkingState == .passwordRequired {
                 let linkSession = try await session.appleLinkSession()
                 guard activeOperationID == operationID, linkingState == .passwordRequired else { return }
@@ -567,6 +579,11 @@ final class AuthenticationViewModel {
             guard activeOperationID == operationID else { return }
             state = .failure(Self.displayError(for: error, registering: registering))
         }
+    }
+
+    private func establishAuthenticatedSession(generation: Int) {
+        authenticatedGeneration = generation
+        state = .authenticated
     }
 
     private static func displayError(for error: Error, registering: Bool = false) -> AuthenticationDisplayError {

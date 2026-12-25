@@ -1,6 +1,126 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Your session changed. Open the statement again in the current account." : {
+        "localizations" : {
+          "pt-BR" : {
+            "stringUnit" : {
+              "state" : "translated",
+              "value" : "Sua sessão mudou. Abra o extrato novamente na conta atual."
+            }
+          }
+        }
+      },
+    "The statement repeats a movement identifier. Request a new OFX file from your bank." : {
+        "localizations" : {
+          "pt-BR" : {
+            "stringUnit" : {
+              "state" : "translated",
+              "value" : "O extrato repete um identificador de movimentação. Solicite um novo arquivo OFX ao banco."
+            }
+          }
+        }
+      },
+    "This OFX format is unsupported. Export an XML OFX statement and try again." : {
+        "localizations" : {
+          "pt-BR" : {
+            "stringUnit" : {
+              "state" : "translated",
+              "value" : "Este formato OFX não é aceito. Exporte um extrato OFX em XML e tente novamente."
+            }
+          }
+        }
+      },
+    "This statement belongs to a different bank account. Choose the matching account." : {
+        "localizations" : {
+          "pt-BR" : {
+            "stringUnit" : {
+              "state" : "translated",
+              "value" : "Este extrato pertence a outra conta bancária. Escolha a conta correspondente."
+            }
+          }
+        }
+      },
+    "A movement identifier conflicts with an earlier import. Check the statement with your bank." : {
+        "localizations" : {
+          "pt-BR" : {
+            "stringUnit" : {
+              "state" : "translated",
+              "value" : "Um identificador de movimentação está em conflito com uma importação anterior. Confira o extrato com o banco."
+            }
+          }
+        }
+      },
+    "Import is unavailable while the account balance is suspended. Review the account first." : {
+        "localizations" : {
+          "pt-BR" : {
+            "stringUnit" : {
+              "state" : "translated",
+              "value" : "A importação está indisponível enquanto o saldo da conta estiver suspenso. Confira a conta primeiro."
+            }
+          }
+        }
+      },
+    "Sign in again to review this statement." : {
+        "localizations" : {
+          "pt-BR" : {
+            "stringUnit" : {
+              "state" : "translated",
+              "value" : "Entre novamente para revisar este extrato."
+            }
+          }
+        }
+      },
+    "The statement could not be reviewed right now. Try again later." : {
+        "localizations" : {
+          "pt-BR" : {
+            "stringUnit" : {
+              "state" : "translated",
+              "value" : "Não foi possível revisar o extrato agora. Tente novamente mais tarde."
+            }
+          }
+        }
+      },
+    "Review received statement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisar extrato recebido"
+          }
+        }
+      }
+    },
+    "Discard received statement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar extrato recebido"
+          }
+        }
+      }
+    },
+    "Received OFX statement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extrato OFX recebido"
+          }
+        }
+      }
+    },
+    "Too many statements are waiting. Review or discard one first." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Há extratos demais aguardando. Revise ou descarte um deles primeiro."
+          }
+        }
+      }
+    },
     "View balance check" : {
       "localizations" : {
         "pt-BR" : {
@@ -11552,12 +11672,12 @@
         }
       }
     },
-    "The server reserved this exact review. Confirm to create or link the selected movements." : {
+    "Confirm to import the selected movements or link them to existing ones." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O servidor reservou esta revisão exata. Confirme para criar ou vincular as movimentações selecionadas."
+            "value" : "Confirme para importar as movimentações selecionadas ou vinculá-las a movimentações existentes."
           }
         }
       }
