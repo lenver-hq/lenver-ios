@@ -11301,6 +11301,916 @@
           }
         }
       }
+    },
+    "Import statement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar extrato"
+          }
+        }
+      }
+    },
+    "Continue reviewing" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar revisão"
+          }
+        }
+      }
+    },
+    "Discard preview" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar prévia"
+          }
+        }
+      }
+    },
+    "Your decisions for this preview will be discarded." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As escolhas desta prévia serão descartadas."
+          }
+        }
+      }
+    },
+    "Select a statement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecione um extrato"
+          }
+        }
+      }
+    },
+    "Review its movements and possible duplicates before confirming." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veja as movimentações e revise possíveis duplicidades antes de confirmar."
+          }
+        }
+      }
+    },
+    "OFX file" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arquivo OFX"
+          }
+        }
+      }
+    },
+    "Choose an OFX file" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher arquivo OFX"
+          }
+        }
+      }
+    },
+    "The file is read for this review and is not saved by Lenver." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O arquivo é lido para esta revisão e não é salvo pelo Lenver."
+          }
+        }
+      }
+    },
+    "Preview" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prévia"
+          }
+        }
+      }
+    },
+    "Selected file" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arquivo selecionado"
+          }
+        }
+      }
+    },
+    "File" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arquivo"
+          }
+        }
+      }
+    },
+    "Movements found" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentações encontradas"
+          }
+        }
+      }
+    },
+    "Statement movements" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentações do extrato"
+          }
+        }
+      }
+    },
+    "Possible duplicates require an explicit decision during review." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Possíveis duplicidades exigem uma decisão explícita durante a revisão."
+          }
+        }
+      }
+    },
+    "Review import" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisar importação"
+          }
+        }
+      }
+    },
+    "Review summary" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resumo da revisão"
+          }
+        }
+      }
+    },
+    "Selected to import" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecionadas para importar"
+          }
+        }
+      }
+    },
+    "Linked to existing" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vinculadas a registros existentes"
+          }
+        }
+      }
+    },
+    "Ignored" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignoradas"
+          }
+        }
+      }
+    },
+    "Ineligible" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inelegíveis"
+          }
+        }
+      }
+    },
+    "Choose an action for each movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha uma ação para cada movimentação"
+          }
+        }
+      }
+    },
+    "Compare matching records carefully. Equal values can represent different movements." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compare os registros semelhantes com atenção. Valores iguais podem representar movimentações diferentes."
+          }
+        }
+      }
+    },
+    "Reserve import" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reservar importação"
+          }
+        }
+      }
+    },
+    "Reserved operation" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Operação reservada"
+          }
+        }
+      }
+    },
+    "The server reserved this exact review. Confirm to create or link the selected movements." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O servidor reservou esta revisão exata. Confirme para criar ou vincular as movimentações selecionadas."
+          }
+        }
+      }
+    },
+    "To import" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para importar"
+          }
+        }
+      }
+    },
+    "To link" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para vincular"
+          }
+        }
+      }
+    },
+    "To ignore" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para ignorar"
+          }
+        }
+      }
+    },
+    "Confirm import" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmar importação"
+          }
+        }
+      }
+    },
+    "Cancel reservation" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar reserva"
+          }
+        }
+      }
+    },
+    "The operation is still being checked." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A operação ainda está sendo verificada."
+          }
+        }
+      }
+    },
+    "Check pending import" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificar importação pendente"
+          }
+        }
+      }
+    },
+    "Check again" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificar novamente"
+          }
+        }
+      }
+    },
+    "Do not start another import for this statement until the result is known." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não inicie outra importação deste extrato até confirmar o resultado."
+          }
+        }
+      }
+    },
+    "Checking server receipt…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consultando o recibo do servidor…"
+          }
+        }
+      }
+    },
+    "Import result" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resultado da importação"
+          }
+        }
+      }
+    },
+    "Finishing…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Concluindo…"
+          }
+        }
+      }
+    },
+    "Finish" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Concluir"
+          }
+        }
+      }
+    },
+    "Import confirmed" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importação confirmada"
+          }
+        }
+      }
+    },
+    "Receipt ID" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ID do recibo"
+          }
+        }
+      }
+    },
+    "Imported" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importadas"
+          }
+        }
+      }
+    },
+    "Total rows" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Total de linhas"
+          }
+        }
+      }
+    },
+    "Receipt details" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detalhes do recibo"
+          }
+        }
+      }
+    },
+    "Row" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linha"
+          }
+        }
+      }
+    },
+    "Reservation closed without effect" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reserva encerrada sem efeito"
+          }
+        }
+      }
+    },
+    "No movements were imported or linked." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma movimentação foi importada ou vinculada."
+          }
+        }
+      }
+    },
+    "Step" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etapa"
+          }
+        }
+      }
+    },
+    "Import as a new movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar como nova movimentação"
+          }
+        }
+      }
+    },
+    "Ignore without linking" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorar sem vincular"
+          }
+        }
+      }
+    },
+    "Linked to existing movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vinculada a uma movimentação existente"
+          }
+        }
+      }
+    },
+    "Already imported" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já importada"
+          }
+        }
+      }
+    },
+    "Unsupported movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentação não compatível"
+          }
+        }
+      }
+    },
+    "Amount precision is not supported" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A precisão do valor não é compatível"
+          }
+        }
+      }
+    },
+    "Before account coverage" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antes do início da cobertura da conta"
+          }
+        }
+      }
+    },
+    "Future-dated movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentação com data futura"
+          }
+        }
+      }
+    },
+    "Too many matching movements" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muitas movimentações correspondentes"
+          }
+        }
+      }
+    },
+    "Not eligible" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inelegível"
+          }
+        }
+      }
+    },
+    "Unnamed movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentação sem descrição"
+          }
+        }
+      }
+    },
+    "Ready to import" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronta para importar"
+          }
+        }
+      }
+    },
+    "Possible duplicate" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Possível duplicidade"
+          }
+        }
+      }
+    },
+    "This file movement is already registered." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta movimentação do arquivo já está registrada."
+          }
+        }
+      }
+    },
+    "This movement type cannot be imported." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este tipo de movimentação não pode ser importado."
+          }
+        }
+      }
+    },
+    "The amount has unsupported precision." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O valor tem uma precisão não compatível."
+          }
+        }
+      }
+    },
+    "This movement is before the account coverage period." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta movimentação está antes do período de cobertura da conta."
+          }
+        }
+      }
+    },
+    "This movement is dated in the future." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta movimentação tem uma data futura."
+          }
+        }
+      }
+    },
+    "There are too many possible matching movements." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Há muitas movimentações que podem corresponder."
+          }
+        }
+      }
+    },
+    "Statement movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentação do extrato"
+          }
+        }
+      }
+    },
+    "Compare with existing movements" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compare com movimentações existentes"
+          }
+        }
+      }
+    },
+    "Existing movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentação existente"
+          }
+        }
+      }
+    },
+    "Link to this movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vincular a esta movimentação"
+          }
+        }
+      }
+    },
+    "Equal values can represent different movements. Choose a decision after comparing the details." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valores iguais podem representar movimentações diferentes. Decida após comparar os detalhes."
+          }
+        }
+      }
+    },
+    "Import as a separate movement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar como movimentação separada"
+          }
+        }
+      }
+    },
+    "Could not import statement" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível importar o extrato"
+          }
+        }
+      }
+    },
+    "Choose one valid decision for each statement row." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha uma decisão válida para cada linha do extrato."
+          }
+        }
+      }
+    },
+    "The file could not be opened. Choose another OFX file and try again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível abrir o arquivo. Escolha outro arquivo OFX e tente novamente."
+          }
+        }
+      }
+    },
+    "Choose an OFX file." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha um arquivo OFX."
+          }
+        }
+      }
+    },
+    "This OFX file is too large to import." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este arquivo OFX é grande demais para importar."
+          }
+        }
+      }
+    },
+    "The OFX file is empty." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O arquivo OFX está vazio."
+          }
+        }
+      }
+    },
+    "The OFX file could not be read. Check that it is a supported OFX file." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler o arquivo OFX. Verifique se ele é compatível."
+          }
+        }
+      }
+    },
+    "Review the statement again before reserving the import." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revise o extrato novamente antes de reservar a importação."
+          }
+        }
+      }
+    },
+    "The result is known, but the pending operation could not be acknowledged. Try again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O resultado é conhecido, mas não foi possível reconhecer a operação pendente. Tente novamente."
+          }
+        }
+      }
+    },
+    "The import result is still being checked. Do not start another import for this statement." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O resultado da importação ainda está sendo verificado. Não inicie outra importação deste extrato."
+          }
+        }
+      }
+    },
+    "Pending imports could not be checked. Try again before starting another import." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível consultar as importações pendentes. Tente novamente antes de iniciar outra importação."
+          }
+        }
+      }
+    },
+    "Close original reservation" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encerrar a reserva original"
+          }
+        }
+      }
+    },
+    "Compare the date, description, and amount with the existing record." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compare a data, a descrição e o valor com o registro existente."
+          }
+        }
+      }
+    },
+    "Confirming import…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmando importação…"
+          }
+        }
+      }
+    },
+    "Reading and reviewing statement…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lendo e revisando extrato…"
+          }
+        }
+      }
+    },
+    "The server will return the committed result or close the reservation without effect." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O servidor retornará o resultado confirmado ou encerrará a reserva sem efeito."
+          }
+        }
+      }
+    },
+    "Change decision" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alterar decisão"
+          }
+        }
+      }
+    },
+    "Review possible duplicate" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisar possível duplicidade"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

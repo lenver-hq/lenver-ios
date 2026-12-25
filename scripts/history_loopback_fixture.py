@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "hasApple": False, "financialAccess": True, "authMethod": "password"})
         if path == "/mvp/account":
             return self.reply(200, SUMMARY)
-        if path == "/mvp/intents/pending":
+        if path in ("/mvp/intents/pending", "/mvp/ofx-imports/intents"):
             return self.reply(200, {"intents": []})
         if path == HISTORY:
             try:

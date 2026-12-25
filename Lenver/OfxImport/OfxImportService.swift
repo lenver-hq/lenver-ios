@@ -100,7 +100,17 @@ nonisolated struct OfxImportService: Sendable {
     }
 
     func pendingIntents() async throws -> [OfxImportIntent] {
-        let generation = await apiClient.currentGeneration()
+        try await pendingIntents(generation: apiClient.currentGeneration())
+    }
+
+    func pendingIntents(for operation: OfxImportOperation) async throws -> [OfxImportIntent] {
+        try await validateScope(of: operation)
+        let intents = try await pendingIntents(generation: operation.sessionGeneration)
+        try await validateScope(of: operation)
+        return intents
+    }
+
+    private func pendingIntents(generation: Int?) async throws -> [OfxImportIntent] {
         let response: OfxPendingIntentsEnvelope = try await apiClient.get(
             path: "/mvp/ofx-imports/intents",
             expectedGeneration: generation

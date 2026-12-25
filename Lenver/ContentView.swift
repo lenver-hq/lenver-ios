@@ -13,6 +13,7 @@ struct ContentView: View {
     let transactionService: TransactionService?
     let identityService: IdentityService?
     let mvpAccountService: MvpAccountService?
+    let ofxImportService: OfxImportService?
     let authenticationSession: AuthenticationSession
     let mvpIntentStore: MvpIntentStore
 
@@ -147,9 +148,10 @@ struct ContentView: View {
 
     private var authenticatedContent: some View {
         Group {
-            if let mvpAccountService {
+            if let mvpAccountService, let ofxImportService {
                 MvpAccountView(
-                    service: mvpAccountService, session: authenticationSession,
+                    service: mvpAccountService, ofxImportService: ofxImportService,
+                    session: authenticationSession,
                     store: mvpIntentStore,
                     auditIdentity: {
                         (authenticationViewModel.identityStatus?.authMethod, authenticationViewModel.appleAuthorizationAvailable)

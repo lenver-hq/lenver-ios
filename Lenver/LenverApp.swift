@@ -14,6 +14,7 @@ struct LenverApp: App {
     private let transactionService: TransactionService?
     private let identityService: IdentityService?
     private let mvpAccountService: MvpAccountService?
+    private let ofxImportService: OfxImportService?
     private let mvpIntentStore = MvpIntentStore()
     private let authenticationSession: AuthenticationSession
 
@@ -121,8 +122,10 @@ struct LenverApp: App {
         self.authenticationSession = authenticationSession
 #if DEBUG
         mvpAccountService = useMvpAccount ? MvpAccountService(apiClient: authenticatedClient) : nil
+        ofxImportService = useMvpAccount ? OfxImportService(apiClient: authenticatedClient) : nil
 #else
         mvpAccountService = useMvpAccount ? MvpAccountService(apiClient: authenticatedClient) : nil
+        ofxImportService = useMvpAccount ? OfxImportService(apiClient: authenticatedClient) : nil
 #endif
 
         identityService = useIdentityV1 ? IdentityService(
@@ -179,6 +182,7 @@ struct LenverApp: App {
                 transactionService: transactionService,
                 identityService: identityService,
                 mvpAccountService: mvpAccountService,
+                ofxImportService: ofxImportService,
                 authenticationSession: authenticationSession,
                 mvpIntentStore: mvpIntentStore
             )
