@@ -35,7 +35,11 @@ struct LenverApp: App {
         }
 
 #if DEBUG
-        useMvpAccount = AppEnvironment.usesMvpAccount(
+        let onboardingFixture = environment == .uiTesting && OnboardingUITestURLProtocol.isEnabled
+        if onboardingFixture, ProcessInfo.processInfo.arguments.contains("-onboarding-reset") {
+            UserDefaults.standard.removeObject(forKey: FirstAccessDestination.storageKey)
+        }
+        useMvpAccount = onboardingFixture || AppEnvironment.usesMvpAccount(
             for: environment, arguments: ProcessInfo.processInfo.arguments, isDebugBuild: true
         )
 #else
@@ -50,7 +54,10 @@ struct LenverApp: App {
         useLegacyTransactions = !useMvpAccount
         if environment == .uiTesting {
             session = Self.makeSession(for: environment)
-            credentialStore = UITestCredentialStore()
+            credentialStore = UITestCredentialStore(
+                startsAuthenticated: !onboardingFixture ||
+                    ProcessInfo.processInfo.arguments.contains("-onboarding-existing-session")
+            )
         } else if baseURL.scheme == "http", baseURL.host == "127.0.0.1",
                   ProcessInfo.processInfo.arguments.contains("-local-identity"),
                   ProcessInfo.processInfo.environment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] == "1" {
@@ -81,7 +88,13 @@ struct LenverApp: App {
             session: session
         )
         let useIdentityV1: Bool
-        if case .deviceDevelopment = environment {
+        if environment == .uiTesting {
+#if DEBUG
+            useIdentityV1 = onboardingFixture
+#else
+            useIdentityV1 = false
+#endif
+        } else if case .deviceDevelopment = environment {
             useIdentityV1 = true
         } else if case .staging = environment {
 #if DEBUG
@@ -149,7 +162,13 @@ struct LenverApp: App {
                 delegateQueue: nil
             )
         case .uiTesting:
-            return URLSession(configuration: .ephemeral)
+            let configuration = URLSessionConfiguration.ephemeral
+#if DEBUG
+            if OnboardingUITestURLProtocol.isEnabled {
+                configuration.protocolClasses = [OnboardingUITestURLProtocol.self]
+            }
+#endif
+            return URLSession(configuration: configuration)
         }
     }
 
@@ -201,12 +220,20 @@ private actor LocalIdentityTestCredentialStore: CredentialStoring {
 }
 
 private actor UITestCredentialStore: CredentialStoring {
-    private var tokens: AuthTokens? = AuthTokens(
-        accessToken: "ui-test-access",
-        refreshToken: "ui-test-refresh",
-        tokenType: "Bearer",
-        expiresIn: 900
-    )
+    private var tokens: AuthTokens?
+
+    init(startsAuthenticated: Bool) {
+        if startsAuthenticated {
+            tokens = AuthTokens(
+                accessToken: "ui-test-access", refreshToken: "ui-test-refresh",
+                tokenType: "Bearer", expiresIn: 900
+            )
+        }
+    }
+
+    func hasPreviouslySavedSession() async -> Bool {
+        ProcessInfo.processInfo.arguments.contains("-onboarding-previously-signed-out")
+    }
 
     func load() async throws -> AuthTokens? { tokens }
 

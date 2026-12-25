@@ -30,6 +30,10 @@ actor AuthenticationSession {
         self.credentialStore = credentialStore
     }
 
+    func hasPreviouslySavedSession() async -> Bool {
+        await credentialStore.hasPreviouslySavedSession()
+    }
+
     func restore() async throws -> Bool {
         try await loadIfNeeded()
         return tokens != nil

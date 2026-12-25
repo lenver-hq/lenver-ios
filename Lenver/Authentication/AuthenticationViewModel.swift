@@ -320,6 +320,15 @@ final class AuthenticationViewModel {
         }
     }
 
+    func clearCancelledGuestSignIn() -> Bool {
+        guard !operationInProgress, state != .authenticated, state != .restoring else { return false }
+        dismissAppleLinkOffer()
+        email = ""
+        password = ""
+        state = .unauthenticated
+        return true
+    }
+
     func login() async { await authenticate(registering: false) }
     func register() async { await authenticate(registering: true) }
 

@@ -4,13 +4,24 @@ import SwiftUI
 struct AuthenticationView: View {
     let viewModel: AuthenticationViewModel
     var identityService: IdentityService? = nil
+    var cancelDemoSignIn: (() -> Void)? = nil
 
     @State private var mode: Mode = IdentityUITestValues.value("MODE") == "register" ? .register : .login
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AccessibilityFocusState private var focusedFeedback: Bool
 
     private enum Mode: String, CaseIterable {
         case login = "Sign In"
         case register = "Register"
+    }
+
+    private var modePicker: some View {
+        Picker("Action", selection: $mode) {
+            ForEach(Mode.allCases, id: \.self) { mode in
+                Text(LocalizedStringKey(mode.rawValue)).tag(mode)
+            }
+        }
+        .disabled(viewModel.operationInProgress)
     }
 
     private var feedback: LocalizedStringResource? {
@@ -40,6 +51,11 @@ struct AuthenticationView: View {
 
         NavigationStack {
             Form {
+                if cancelDemoSignIn != nil {
+                    Section {
+                        Text("Sign in to save your transactions and balance checks. Sample data stays in the demo.")
+                    }
+                }
                 if passwordRequired {
                     Section {
                         Text("Sign in with your Lenver password to review the Apple link.")
@@ -71,13 +87,11 @@ struct AuthenticationView: View {
                     }
                 } else {
                     if !passwordRequired {
-                        Picker("Action", selection: $mode) {
-                            ForEach(Mode.allCases, id: \.self) { mode in
-                                Text(LocalizedStringKey(mode.rawValue)).tag(mode)
-                            }
+                        if typeSize.isAccessibilitySize {
+                            modePicker.pickerStyle(.inline)
+                        } else {
+                            modePicker.pickerStyle(.segmented)
                         }
-                        .pickerStyle(.segmented)
-                        .disabled(viewModel.operationInProgress)
                     }
                     TextField("Email", text: $viewModel.email)
                         .textContentType(.username)
@@ -148,6 +162,15 @@ struct AuthenticationView: View {
                 }
             }
             .navigationTitle("Lenver")
+            .toolbar {
+                if let cancelDemoSignIn {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", action: cancelDemoSignIn)
+                            .disabled(viewModel.operationInProgress)
+                            .accessibilityIdentifier("onboarding.auth.cancel")
+                    }
+                }
+            }
             .onChange(of: feedback) { _, value in
                 // One focus change per distinct feedback transition; no repeated announcements.
                 focusedFeedback = value != nil

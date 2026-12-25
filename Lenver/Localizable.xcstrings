@@ -1,6 +1,346 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "View balance check" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ver conferência"
+          }
+        }
+      }
+    },
+    "Understand where your money goes." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entenda para onde vai seu dinheiro."
+          }
+        }
+      }
+    },
+    "Try Lenver" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimentar o Lenver"
+          }
+        }
+      }
+    },
+    "Transactions" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentações"
+          }
+        }
+      }
+    },
+    "The difference remains open. Look for a missing expense in your statement." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A diferença continua em aberto. Veja se faltou registrar alguma despesa do extrato."
+          }
+        }
+      }
+    },
+    "The calculated balance is higher than the statement. Checking creates no transaction." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O saldo calculado é maior que o do extrato. A conferência não cria uma movimentação."
+          }
+        }
+      }
+    },
+    "Starting balance" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saldo inicial"
+          }
+        }
+      }
+    },
+    "Start my account" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Começar minha conta"
+          }
+        }
+      }
+    },
+    "Sign in to save your transactions and balance checks. Sample data stays in the demo." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre para salvar suas movimentações e conferências. Os dados fictícios ficam na demonstração."
+          }
+        }
+      }
+    },
+    "Sign in or create an account" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entrar ou criar conta"
+          }
+        }
+      }
+    },
+    "See how your transactions change your balance and check it against your bank statement." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veja como as movimentações afetam seu saldo e compare com o extrato do banco."
+          }
+        }
+      }
+    },
+    "Sample balance check" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exemplo de conferência"
+          }
+        }
+      }
+    },
+    "Review" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conferências"
+          }
+        }
+      }
+    },
+    "Recent transactions" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimentações recentes"
+          }
+        }
+      }
+    },
+    "May 12 · 6 PM · São Paulo" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "12 de maio · 18h · São Paulo"
+          }
+        }
+      }
+    },
+    "May 12" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "12 de maio"
+          }
+        }
+      }
+    },
+    "May 11" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "11 de maio"
+          }
+        }
+      }
+    },
+    "Exit" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sair"
+          }
+        }
+      }
+    },
+    "Leave demo" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sair da demonstração"
+          }
+        }
+      }
+    },
+    "Home" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Início"
+          }
+        }
+      }
+    },
+    "Groceries" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mercado"
+          }
+        }
+      }
+    },
+    "Freelance work" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trabalho extra"
+          }
+        }
+      }
+    },
+    "Difference" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diferença"
+          }
+        }
+      }
+    },
+    "Demo mode" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modo demonstração"
+          }
+        }
+      }
+    },
+    "Confirm balance check" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirmar conferência"
+          }
+        }
+      }
+    },
+    "Check balance" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conferir saldo"
+          }
+        }
+      }
+    },
+    "Calculated balance" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saldo calculado"
+          }
+        }
+      }
+    },
+    "Bus pass" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transporte"
+          }
+        }
+      }
+    },
+    "Bank statement balance" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saldo no extrato"
+          }
+        }
+      }
+    },
+    "Balance checks" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conferências de saldo"
+          }
+        }
+      }
+    },
+    "Balance check confirmed" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conferência confirmada"
+          }
+        }
+      }
+    },
+    "Back to Home" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voltar ao Início"
+          }
+        }
+      }
+    },
+    "All transactions" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todas as movimentações"
+          }
+        }
+      }
+    },
+    "All data is fictional." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todos os dados são fictícios."
+          }
+        }
+      }
+    },
     "%@\n%@" : {
       "comment" : "A label displaying \"Indisponível\" in the specified font.",
       "isCommentAutoGenerated" : true,
