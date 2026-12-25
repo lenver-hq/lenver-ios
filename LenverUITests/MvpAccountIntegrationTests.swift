@@ -1169,7 +1169,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
 #endif
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-local-identity"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-local-identity"]
         configureAppLocale(app, language: englishUnitedStates ? "en" : "pt-BR",
                            region: englishUnitedStates ? "en_US" : "pt_BR")
         if environment["LENVER_V234_USE_SYSTEM_TEXT_SIZE"] != "1" {
@@ -1234,7 +1234,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         let baseURL = "https://localhost:55443"
-        app.launchArguments = ["-staging", "-mvp-account"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account"]
         configureAppLocale(app, language: "pt-BR", region: "pt_BR")
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = baseURL
         app.launch()
@@ -1342,7 +1342,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         let baseURL = "https://localhost:55445"
-        app.launchArguments = ["-staging", "-mvp-account"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account"]
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = baseURL
 
         func fixture(_ action: String) async throws {
@@ -1453,7 +1453,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         let baseURL = "https://localhost:55448"
-        app.launchArguments = ["-staging", "-mvp-account"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account"]
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = baseURL
         app.launch()
         if app.buttons["Sair"].waitForExistence(timeout: 2) { tap(app.buttons["Sair"]) }
@@ -1577,7 +1577,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
     private func verifyApplicationLocalePreflight(language: String, region: String, emailLabel: String) {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account"]
         configureAppLocale(app, language: language, region: region)
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:1"
         app.launch()
@@ -1828,7 +1828,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
     ) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account", "-identity-v1"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account", "-identity-v1"]
         configureAppLocale(app, language: language, region: region)
         if maximumDynamicType {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -2092,7 +2092,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         }
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account", "-s06-ui-fixture"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account", "-s06-ui-fixture"]
         configureAppLocale(app, language: "pt", region: "pt_BR")
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55469"
         app.launch()
@@ -2149,7 +2149,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         }
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account", "-s06-ui-fixture"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account", "-s06-ui-fixture"]
         configureAppLocale(app, language: "pt", region: "pt_BR")
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55469"
         app.launch()
@@ -2968,7 +2968,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
     ) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account", "-identity-v1"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account", "-identity-v1"]
         configureAppLocale(
             app,
             language: portuguese ? "pt-BR" : "en",
@@ -3083,7 +3083,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account"]
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55448"
         app.launch()
         if !app.buttons["Sair"].waitForExistence(timeout: 2) {
@@ -3136,7 +3136,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account"]
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55445"
         app.launch()
         if !app.buttons["Sair"].waitForExistence(timeout: 2) {
@@ -3189,7 +3189,7 @@ final class MvpAccountIntegrationTests: XCTestCase {
         continueAfterFailure = false
 
         let app = XCUIApplication()
-        app.launchArguments = ["-staging", "-mvp-account"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-staging", "-mvp-account"]
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://localhost:55440"
         app.launch()
 

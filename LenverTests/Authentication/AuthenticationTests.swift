@@ -57,13 +57,16 @@ struct AuthenticationTests {
         let original = KeychainCredentialStore(service: service, root: first)
         let tokens = AuthTokens(accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
                                 tokenType: "Bearer", expiresIn: 900)
+        #expect(await !original.hasPreviouslySavedSession())
         try await original.save(tokens)
         let sameInstallation = KeychainCredentialStore(service: service, root: first)
         let reinstalled = KeychainCredentialStore(service: service, root: second)
         #expect(try await sameInstallation.load()?.accessToken == tokens.accessToken)
         #expect(try await reinstalled.load() == nil)
+        #expect(await !reinstalled.hasPreviouslySavedSession())
         try await original.delete()
         #expect(try await sameInstallation.load() == nil)
+        #expect(await sameInstallation.hasPreviouslySavedSession())
     }
 
     @MainActor

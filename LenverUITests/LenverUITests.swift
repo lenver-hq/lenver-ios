@@ -17,7 +17,7 @@ final class LenverUITests: XCTestCase {
     func testRecoverPasswordFollowsThePasswordField() throws {
         let app = XCUIApplication()
         app.launchArguments = [
-            "-staging", "-identity-v1", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+            "-firstAccessDestination.v1", "authentication", "-staging", "-identity-v1", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
         ]
         app.launchEnvironment["LENVER_STAGING_API_BASE_URL"] = "https://password-recovery-\(UUID()).example.invalid"
         app.launch()

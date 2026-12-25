@@ -30,6 +30,10 @@ actor KeychainCredentialStore: CredentialStoring {
         installationDirectory.appending(path: markerKey)
     }
 
+    func hasPreviouslySavedSession() async -> Bool {
+        FileManager.default.fileExists(atPath: installationMarker.path)
+    }
+
     func load() async throws -> AuthTokens? {
         do {
             _ = try Data(contentsOf: installationMarker)

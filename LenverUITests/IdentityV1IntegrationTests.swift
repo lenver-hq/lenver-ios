@@ -16,7 +16,7 @@ final class IdentityV1IntegrationTests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchArguments = [
-            "-local-identity", "-AppleLanguages", portuguese ? "(pt-BR)" : "(en)",
+            "-firstAccessDestination.v1", "authentication", "-local-identity", "-AppleLanguages", portuguese ? "(pt-BR)" : "(en)",
             "-AppleLocale", portuguese ? "pt_BR" : "en_US"
         ]
         app.launchEnvironment["LENVER_LOCAL_IDENTITY_PORT"] = port
@@ -86,7 +86,7 @@ final class IdentityV1IntegrationTests: XCTestCase {
     @MainActor
     func testSwitchingAuthenticationModeClearsPasswordAndKeepsEmail() {
         let app = XCUIApplication()
-        app.launchArguments = ["-local-identity", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-local-identity", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["LENVER_LOCAL_IDENTITY_PORT"] = "1"
         app.launchEnvironment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] = "1"
         app.launch()
@@ -125,7 +125,7 @@ final class IdentityV1IntegrationTests: XCTestCase {
         let stabilization = environment["LENVER_STABILIZATION_FIXTURE"] == "1"
         let app = XCUIApplication()
         app.launchArguments = [
-            "-local-identity", "-AppleLanguages", portuguese ? "(pt-BR)" : "(en)",
+            "-firstAccessDestination.v1", "authentication", "-local-identity", "-AppleLanguages", portuguese ? "(pt-BR)" : "(en)",
             "-AppleLocale", portuguese ? "pt_BR" : "en_US"
         ]
         func localized(_ english: String, _ brazilianPortuguese: String) -> String {
@@ -219,7 +219,7 @@ final class IdentityV1IntegrationTests: XCTestCase {
     @MainActor
     func testReinstalledAppRequiresSignInWhenOldKeychainSessionRemains() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-local-identity", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-local-identity", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         guard let port = ProcessInfo.processInfo.environment["LENVER_IDENTITY_TEST_PORT"] else {
             throw XCTSkip("Requires the loopback API used to seed the installed session.")
         }
@@ -244,7 +244,7 @@ final class IdentityV1IntegrationTests: XCTestCase {
         }
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-local-identity", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-local-identity", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["LENVER_LOCAL_IDENTITY_PORT"] = port
         app.launchEnvironment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] = "1"
         app.launchEnvironment["LENVER_IDENTITY_TEST_EMAIL"] = emailValue

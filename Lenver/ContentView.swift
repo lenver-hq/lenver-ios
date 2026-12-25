@@ -16,6 +16,10 @@ struct ContentView: View {
     let authenticationSession: AuthenticationSession
     let mvpIntentStore: MvpIntentStore
 
+    @AppStorage(FirstAccessDestination.storageKey) private var firstAccessDestination = FirstAccessDestination.welcome
+    @State private var canShowFirstAccess = false
+    @State private var showsDemoAuthentication = false
+
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsIdentity = false
     @State private var enteredBackground = false
@@ -52,7 +56,7 @@ struct ContentView: View {
                         authenticatedContent
                     }
                 case .unauthenticated, .authenticating, .failure:
-                    AuthenticationView(viewModel: authenticationViewModel, identityService: identityService)
+                    signedOutContent
                 }
             }
         }
@@ -75,7 +79,11 @@ struct ContentView: View {
                 }
             }
             deletionCheckComplete = true
+            if firstAccessDestination == .welcome, await authenticationSession.hasPreviouslySavedSession() {
+                firstAccessDestination = .authentication
+            }
             await authenticationViewModel.restore()
+            canShowFirstAccess = authenticationViewModel.state == .unauthenticated
         }
         .task { await authenticationViewModel.observeSession() }
         .task(id: identityRefreshID) {
@@ -92,11 +100,49 @@ struct ContentView: View {
             }
         }
         .onChange(of: authenticationViewModel.state) { _, state in
-            if state != .authenticated { showsIdentity = false }
+            if state == .authenticated {
+                firstAccessDestination = .authentication
+                canShowFirstAccess = false
+                showsDemoAuthentication = false
+            } else {
+                showsIdentity = false
+            }
             if state == .unauthenticated {
                 Task { await restorePendingDeletionStatus() }
             }
         }
+    }
+
+    @ViewBuilder
+    private var signedOutContent: some View {
+        if canShowFirstAccess && firstAccessDestination == .demonstration {
+            OnboardingDemoView(
+                start: { showsDemoAuthentication = true },
+                exit: { firstAccessDestination = .authentication }
+            )
+            .sheet(isPresented: $showsDemoAuthentication) {
+                AuthenticationView(
+                    viewModel: authenticationViewModel,
+                    identityService: identityService,
+                    cancelDemoSignIn: cancelDemoSignIn
+                )
+                // Use the explicit cancellation so an in-flight sign-in keeps its result visible.
+                .interactiveDismissDisabled()
+            }
+        } else if canShowFirstAccess && firstAccessDestination == .welcome
+                    && authenticationViewModel.state == .unauthenticated {
+            OnboardingWelcomeView(
+                signIn: { firstAccessDestination = .authentication },
+                explore: { firstAccessDestination = .demonstration }
+            )
+        } else {
+            AuthenticationView(viewModel: authenticationViewModel, identityService: identityService)
+        }
+    }
+
+    private func cancelDemoSignIn() {
+        guard authenticationViewModel.clearCancelledGuestSignIn() else { return }
+        showsDemoAuthentication = false
     }
 
     private var authenticatedContent: some View {
