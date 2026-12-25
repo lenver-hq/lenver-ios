@@ -56,6 +56,17 @@ Production restore and promotion remain separate gates.
 
 [iOS PR #15](https://github.com/lenver-hq/lenver-ios/pull/15) is merged into `main`. The reported focal V3 detail audits passed on iPhone and iPad; the V44B Home audit on iPad and movement-detail audit on iPhone also passed. These checks include scoped known-issue baselines; see [accessibility audit limitations](docs/ACCESSIBILITY_AUDIT_LIMITATIONS.md). They do not establish full accessibility conformance, physical Release acceptance, integrated V6-B acceptance or distribution authorization.
 
+### OFX import · PR #25
+
+[PR #25](https://github.com/lenver-hq/lenver-ios/pull/25) was merged at
+[`fcaeb2b`](https://github.com/lenver-hq/lenver-ios/commit/fcaeb2b). The final
+report records 29 focused tests and one integrated simulator journey passing.
+The flow selects an OFX file, reviews each eligible row, confirms the batch,
+recovers an uncertain result, and recognizes previously imported identities.
+Physical-device acceptance, manual VoiceOver evaluation, and TestFlight
+authorization remain pending. See the [OFX import record](https://github.com/lenver-hq/lenver-docs/blob/main/ios/ofx-import.md)
+for the supported profile and recovery rules.
+
 ## Development
 
 Open `Lenver.xcodeproj` in Xcode and select the `Lenver` scheme. Review the [engineering guide](AGENTS.md) before running checks. Use a fresh, disposable simulator for UI tests and keep live API smoke tests disabled for routine verification.
