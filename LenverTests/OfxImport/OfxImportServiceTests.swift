@@ -634,6 +634,8 @@ struct OfxImportServiceTests {
                 return Self.response(request, body: Self.intentsJSON(key: intentKey, accountId: accountId, status: "committed"))
             case "/mvp/ofx-imports/receipt":
                 return Self.response(request, body: #"{"receipt":null}"#)
+            case "/mvp/intents/acknowledge":
+                return Self.response(request, body: #"{"acknowledged":true}"#)
             default:
                 throw URLError(.unsupportedURL)
             }
@@ -668,6 +670,370 @@ struct OfxImportServiceTests {
         }
 
         #expect(requests.withLock { $0.map { $0.url?.path } } == ["/mvp/ofx-imports/intents"])
+    }
+
+    @Test @MainActor
+    func viewModelRetriesAmbiguousReservationAndConfirmationWithTheOriginalFrozenRequest() async throws {
+        let accountId = UUID(uuidString: "00000000-0000-4000-8000-000000000051")!
+        let movementId = UUID(uuidString: "00000000-0000-4000-8000-000000000052")!
+        let importedMovementId = UUID(uuidString: "00000000-0000-4000-8000-000000000053")!
+        let linkedMovementId = UUID(uuidString: "00000000-0000-4000-8000-000000000054")!
+        let baseURL = Self.makeBaseURL()
+        let requests = Mutex<[URLRequest]>([])
+        let reservationCount = Mutex(0)
+        let confirmationCount = Mutex(0)
+        URLProtocolStub.install(for: baseURL) { request in
+            requests.withLock { $0.append(request) }
+            switch request.url?.path {
+            case "/mvp/ofx-imports/preview":
+                return Self.response(request, body: Self.previewJSON(accountId: accountId, movementId: movementId))
+            case "/mvp/ofx-imports/reserve":
+                let attempt = reservationCount.withLock { count in
+                    count += 1
+                    return count
+                }
+                guard attempt > 1 else { return .failure(URLError(.timedOut)) }
+                let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
+                return Self.response(request, body: Self.reservationJSON(key: key, accountId: accountId))
+            case "/mvp/ofx-imports/intents":
+                return Self.response(request, body: #"{"intents":[]}"#)
+            case "/mvp/ofx-imports/confirm":
+                let attempt = confirmationCount.withLock { count in
+                    count += 1
+                    return count
+                }
+                guard attempt > 1 else { return .failure(URLError(.timedOut)) }
+                let key = try #require(UUID(uuidString: request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""))
+                return Self.response(request, body: Self.receiptJSON(
+                    receiptId: key,
+                    accountId: accountId,
+                    importedMovementId: importedMovementId,
+                    linkedMovementId: linkedMovementId
+                ))
+            case "/mvp/ofx-imports/receipt":
+                return Self.response(request, body: #"{"receipt":null}"#)
+            case "/mvp/intents/acknowledge":
+                return Self.response(request, body: #"{"acknowledged":true}"#)
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+
+        let source = "SYNTHETIC OFX RESPONSE-LOSS TEST"
+        let fileURL = FileManager.default.temporaryDirectory
+            .appending(path: "lenver-ofx-\(UUID().uuidString).ofx")
+        try Data(source.utf8).write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL))
+        #expect(!(await model.recoverPending()))
+        await model.importFile(at: fileURL, accountID: accountId)
+        #expect(model.preview?.items.count == 4)
+        model.choose(row: 2, action: .link, movementID: movementId)
+        #expect(model.canReserve)
+
+        await model.reserve()
+        guard case .outcomeUnresolved(_, .reservation, _) = model.state else {
+            Issue.record("A lost reservation response with no listed intent must stay unresolved.")
+            return
+        }
+        let originalOperation = try #require(model.operation)
+        #expect(await model.retryRecovery())
+        #expect(model.state == .reserved(idempotencyKey: originalOperation.idempotencyKey))
+
+        await model.confirm()
+        guard case .outcomeUnresolved(_, .confirmation, _) = model.state else {
+            Issue.record("A lost confirmation response and missing receipt must stay unresolved.")
+            return
+        }
+        #expect(await model.retryRecovery())
+        let receipt = try #require(model.receipt)
+        #expect(model.state == .committed(receipt))
+        #expect(receipt.summary.imported == 1)
+        #expect(receipt.summary.linked == 1)
+        #expect(receipt.summary.ignored == 1)
+        #expect(receipt.summary.ineligible == 1)
+        #expect(await model.acknowledgeAndFinish())
+        #expect(model.state == .reviewing)
+        #expect(model.canStartImport)
+        #expect(model.preview == nil)
+        #expect(model.operation == nil)
+        #expect(model.intent == nil)
+
+        let captured = requests.withLock { $0 }
+        let previewRequest = try #require(captured.first { $0.url?.path == "/mvp/ofx-imports/preview" })
+        let previewJSON = try #require(JSONSerialization.jsonObject(with: previewRequest.httpBody ?? Data()) as? [String: Any])
+        #expect(previewJSON["ofx"] as? String == source)
+        let reserveRequests = captured.filter { $0.url?.path == "/mvp/ofx-imports/reserve" }
+        let confirmationRequests = captured.filter { $0.url?.path == "/mvp/ofx-imports/confirm" }
+        #expect(reserveRequests.count == 2)
+        #expect(confirmationRequests.count == 2)
+        #expect(reserveRequests.allSatisfy {
+            $0.value(forHTTPHeaderField: "Idempotency-Key") == originalOperation.idempotencyKey.uuidString
+        })
+        #expect(confirmationRequests.allSatisfy {
+            $0.value(forHTTPHeaderField: "Idempotency-Key") == originalOperation.idempotencyKey.uuidString
+        })
+        #expect(reserveRequests[0].httpBody == reserveRequests[1].httpBody)
+        #expect(confirmationRequests[0].httpBody == confirmationRequests[1].httpBody)
+    }
+
+    @Test @MainActor
+    func reservationRecoveryRejectsAnotherAccountWithTheSameKey() async throws {
+        let accountID = UUID()
+        let otherAccount = UUID()
+        let candidate = UUID()
+        let baseURL = Self.makeBaseURL()
+        let key = Mutex<UUID?>(nil)
+        let useOriginalAccount = Mutex(false)
+        URLProtocolStub.install(for: baseURL) { request in
+            switch request.url?.path {
+            case "/mvp/ofx-imports/intents":
+                guard let originalKey = key.withLock({ $0 }) else {
+                    return Self.response(request, body: #"{"intents":[]}"#)
+                }
+                let target = useOriginalAccount.withLock { $0 } ? accountID : otherAccount
+                return Self.response(request, body: Self.intentsJSON(
+                    key: originalKey, accountId: target, status: "reserved"
+                ))
+            case "/mvp/ofx-imports/preview":
+                return Self.response(request, body: Self.previewJSON(accountId: accountID, movementId: candidate))
+            case "/mvp/ofx-imports/reserve":
+                let originalKey = try #require(UUID(uuidString: request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""))
+                key.withLock { $0 = originalKey }
+                return .failure(URLError(.timedOut))
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).ofx")
+        try Data("Synthetic".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL))
+        #expect(!(await model.recoverPending()))
+        await model.importFile(at: file, accountID: accountID)
+        model.choose(row: 2, action: .link, movementID: candidate)
+        await model.reserve()
+        let original = try #require(model.operation)
+        #expect(model.intent == nil)
+        #expect(!model.canCloseReservation)
+        guard case .outcomeUnresolved(_, .reservation, _) = model.state else {
+            Issue.record("An unrelated account must not resolve the reservation.")
+            return
+        }
+        useOriginalAccount.withLock { $0 = true }
+        await model.retryUnresolved()
+        #expect(model.operation == original)
+        #expect(model.intent?.accountId == accountID)
+        #expect(model.intent?.idempotencyKey == original.idempotencyKey)
+    }
+
+    @Test
+    func pendingReservationLookupRejectsChangedSessionAndEnvironment() async throws {
+        let baseURL = Self.makeBaseURL()
+        let requests = Mutex(0)
+        URLProtocolStub.install(for: baseURL) { request in
+            requests.withLock { $0 += 1 }
+            return Self.response(request, body: #"{"intents":[]}"#)
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+        let tokens = AuthTokens(
+            accessToken: "synthetic-access", refreshToken: "synthetic-refresh",
+            tokenType: "Bearer", expiresIn: 900
+        )
+        let session = AuthenticationSession(
+            service: ControlledAuthenticationService(),
+            credentialStore: ControlledCredentialStore(tokens: tokens)
+        )
+        #expect(try await session.restore())
+        let service = OfxImportService(apiClient: APIClient(
+            baseURL: baseURL, session: Self.makeURLSession(), authenticationSession: session
+        ))
+        let generation = await session.currentGeneration()
+        let operation = Self.makeOperation(
+            key: UUID(), accountId: UUID(), environmentID: baseURL.absoluteString,
+            sessionGeneration: generation
+        )
+        _ = await session.signOutLocally()
+        await #expect(throws: OfxImportServiceError.sessionChanged) {
+            try await service.pendingIntents(for: operation)
+        }
+        let other = Self.makeOperation(key: UUID(), accountId: UUID(), environmentID: "other-environment")
+        await #expect(throws: OfxImportServiceError.environmentMismatch) {
+            try await service.pendingIntents(for: other)
+        }
+        #expect(requests.withLock { $0 } == 0)
+    }
+
+    @Test @MainActor
+    func reservationLocksReviewAndConflictCanCloseTheOriginalOperation() async throws {
+        let accountID = UUID()
+        let candidate = UUID()
+        let movement = UUID()
+        let baseURL = Self.makeBaseURL()
+        let requests = Mutex<[URLRequest]>([])
+        let entered = Mutex(false)
+        let release = DispatchSemaphore(value: 0)
+        URLProtocolStub.install(for: baseURL) { request in
+            requests.withLock { $0.append(request) }
+            let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
+            switch request.url?.path {
+            case "/mvp/ofx-imports/intents":
+                return Self.response(request, body: #"{"intents":[]}"#)
+            case "/mvp/ofx-imports/preview":
+                return Self.response(request, body: Self.previewJSON(accountId: accountID, movementId: candidate))
+            case "/mvp/ofx-imports/reserve":
+                entered.withLock { $0 = true }
+                _ = release.wait(timeout: .now() + 10)
+                return Self.response(request, body: Self.reservationJSON(key: key, accountId: accountID))
+            case "/mvp/ofx-imports/confirm":
+                return Self.response(request, statusCode: 409, body: #"{"code":"OFX_PREVIEW_STALE"}"#)
+            case "/mvp/ofx-imports/receipt":
+                return Self.response(request, body: #"{"receipt":null}"#)
+            case "/mvp/intents/close":
+                let id = try #require(UUID(uuidString: key))
+                let receipt = Self.receiptJSON(
+                    receiptId: id, accountId: accountID,
+                    importedMovementId: movement, linkedMovementId: candidate
+                )
+                return Self.response(request, body: Self.closeJSON(key: id, status: "committed", receipt: receipt))
+            case "/mvp/intents/acknowledge":
+                return Self.response(request, body: #"{"acknowledged":true}"#)
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        defer { release.signal(); URLProtocolStub.reset(for: baseURL) }
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).ofx")
+        try Data("Synthetic".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var refreshes = 0
+        let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL)) { refreshes += 1 }
+        #expect(!(await model.recoverPending()))
+        await model.importFile(at: file, accountID: accountID)
+        model.choose(row: 2, action: .link, movementID: candidate)
+        let originalDecision = model.decision(for: 2)
+        let reservation = Task { await model.reserve() }
+        for _ in 0..<200 where !entered.withLock({ $0 }) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(entered.withLock { $0 })
+        let original = try #require(model.operation)
+        model.choose(row: 2, action: .ignore)
+        model.discardReview()
+        await model.reserve()
+        await model.importFile(at: file, accountID: accountID)
+        #expect(model.operation == original)
+        #expect(model.decision(for: 2) == originalDecision)
+        release.signal()
+        await reservation.value
+        await model.reserve()
+        model.choose(row: 2, action: .ignore)
+        #expect(model.operation == original)
+        #expect(model.decision(for: 2) == originalDecision)
+        await model.confirm()
+        guard case .outcomeUnresolved(_, .confirmation, .conflict) = model.state else {
+            Issue.record("A stale confirmation must remain unresolved.")
+            return
+        }
+        #expect(model.canCloseReservation)
+        await model.cancelReservation()
+        #expect(model.receipt?.id == original.idempotencyKey)
+        #expect(refreshes == 1)
+        #expect(await model.acknowledgeAndFinish())
+        let writes = requests.withLock { $0 }.filter {
+            ["/mvp/ofx-imports/reserve", "/mvp/ofx-imports/confirm", "/mvp/intents/close"].contains($0.url?.path ?? "")
+        }
+        #expect(writes.count == 3)
+        #expect(writes.allSatisfy { $0.value(forHTTPHeaderField: "Idempotency-Key") == original.idempotencyKey.uuidString })
+    }
+
+    @Test @MainActor
+    func recoveryDrainsEveryIntentAndRefreshesEachCommittedReceipt() async throws {
+        let accountID = UUID()
+        let first = UUID()
+        let second = UUID()
+        let baseURL = Self.makeBaseURL()
+        let remaining = Mutex([first, second])
+        URLProtocolStub.install(for: baseURL) { request in
+            let key = UUID(uuidString: request.value(forHTTPHeaderField: "Idempotency-Key") ?? "")
+            switch request.url?.path {
+            case "/mvp/ofx-imports/intents":
+                let keys = remaining.withLock { $0 }
+                let intents = try keys.map { id -> [String: Any] in
+                    let json = try JSONSerialization.jsonObject(
+                        with: Data(Self.intentsJSON(key: id, accountId: accountID, status: "reserved").utf8)
+                    ) as? [String: Any]
+                    return try #require((json?["intents"] as? [[String: Any]])?.first)
+                }
+                let data = try JSONSerialization.data(withJSONObject: ["intents": intents])
+                return Self.response(request, body: String(decoding: data, as: UTF8.self))
+            case "/mvp/intents/close":
+                let id = try #require(key)
+                let receipt = Self.receiptJSON(
+                    receiptId: id, accountId: accountID, importedMovementId: UUID(), linkedMovementId: UUID()
+                )
+                return Self.response(request, body: Self.closeJSON(key: id, status: "committed", receipt: receipt))
+            case "/mvp/intents/acknowledge":
+                let id = try #require(key)
+                remaining.withLock { $0.removeAll { $0 == id } }
+                return Self.response(request, body: #"{"acknowledged":true}"#)
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+        var refreshes = 0
+        let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL)) { refreshes += 1 }
+        #expect(await model.recoverPending())
+        let active = try #require(model.intent)
+        #expect(!model.canStartImport)
+        #expect(await model.recoverPending())
+        #expect(model.intent == active)
+        await model.cancelReservation()
+        #expect(model.receipt?.id == active.idempotencyKey)
+        #expect(!(await model.acknowledgeAndFinish()))
+        let next = try #require(model.intent)
+        #expect(next.idempotencyKey != active.idempotencyKey)
+        #expect(!model.canStartImport)
+        await model.cancelReservation()
+        #expect(await model.acknowledgeAndFinish())
+        #expect(model.canStartImport)
+        #expect(refreshes == 2)
+    }
+
+    @Test @MainActor
+    func fileLimitIsMeasuredInUTF8BytesBeforePreview() async throws {
+        let accountID = UUID()
+        let baseURL = Self.makeBaseURL()
+        let previews = Mutex(0)
+        URLProtocolStub.install(for: baseURL) { request in
+            switch request.url?.path {
+            case "/mvp/ofx-imports/intents":
+                return Self.response(request, body: #"{"intents":[]}"#)
+            case "/mvp/ofx-imports/preview":
+                previews.withLock { $0 += 1 }
+                return Self.response(request, body: Self.previewJSON(accountId: accountID, movementId: UUID()))
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).ofx")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL))
+        #expect(!(await model.recoverPending()))
+        try Data(String(repeating: "é", count: 32_768).utf8).write(to: file)
+        await model.importFile(at: file, accountID: accountID)
+        #expect(previews.withLock { $0 } == 1)
+        try Data(String(repeating: "é", count: 32_769).utf8).write(to: file)
+        await model.importFile(at: file, accountID: accountID)
+        #expect(previews.withLock { $0 } == 1)
+        try Data([0xff, 0xfe]).write(to: file)
+        await model.importFile(at: file, accountID: accountID)
+        #expect(previews.withLock { $0 } == 1)
     }
 
     private nonisolated static func makeService(baseURL: URL) -> OfxImportService {

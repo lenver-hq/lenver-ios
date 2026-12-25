@@ -215,6 +215,161 @@ final class MvpAccountIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testOFXImportStartsFromMovementsAndUsesTheNativeFilePicker() throws {
+        let app = try launchV234Fixture(standardTextSize: true)
+        waitForLabel(app.staticTexts["mvp.account.balance"], "R$\u{00A0}845,00")
+        let movementsTab = app.buttons.matching(identifier: "mvp.tab.movements").firstMatch
+        tap(movementsTab)
+        XCTAssertTrue(app.navigationBars["Movimentações"].waitForExistence(timeout: 10))
+
+        let importButton = app.buttons["mvp.ofx.import"]
+        show(app, importButton)
+        XCTAssertTrue(importButton.isHittable)
+        attachScreen(app, named: "Movimentações · importar extrato OFX")
+        tap(importButton)
+
+        let selectFile = app.buttons["ofx.selectFile"]
+        show(app, selectFile)
+        XCTAssertTrue(selectFile.exists)
+        attachScreen(app, named: "Importar extrato · seleção OFX nativa")
+        tap(selectFile)
+
+        let cancelEnglish = app.buttons["Cancel"]
+        let cancelPortuguese = app.buttons["Cancelar"]
+        XCTAssertTrue(
+            cancelEnglish.waitForExistence(timeout: 10) || cancelPortuguese.waitForExistence(timeout: 2),
+            "The system document picker should open with its native cancel action."
+        )
+        attachScreen(app, named: "Seletor nativo de arquivos OFX")
+        if cancelEnglish.exists { tap(cancelEnglish) } else { tap(cancelPortuguese) }
+        show(app, selectFile)
+    }
+
+    @MainActor
+    func testOFXNativeImportRecoveryAndReimportAgainstLocalBackend() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let port = environment["LENVER_OFX_TEST_PORT"],
+              let email = environment["LENVER_OFX_TEST_EMAIL"] else {
+            throw XCTSkip("Requires the disposable OFX backend and a synthetic file in Files.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-firstAccessDestination.v1", "authentication", "-local-identity"]
+        configureAppLocale(app, language: "en", region: "en_US")
+        app.launchEnvironment["LENVER_LOCAL_IDENTITY_PORT"] = port
+        app.launchEnvironment["LENVER_IDENTITY_UI_TEST_CREDENTIALS"] = "1"
+        app.launch()
+        let emailField = app.textFields["Email"]
+        if emailField.waitForExistence(timeout: 8) {
+            focusV234TextField(emailField, in: app)
+            emailField.typeText(email)
+            let passwordField = app.secureTextFields["Password"]
+            focusV234TextField(passwordField, in: app)
+            passwordField.typeText("Synthetic fixture password")
+            tap(app.buttons["authentication.submit"])
+        }
+        let home = app.buttons["Home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 20))
+        if environment["LENVER_OFX_TEST_ACCESSIBILITY"] == "1" {
+            app.terminate()
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+            app.launch()
+        }
+        let movements = app.buttons["Transactions"]
+        XCTAssertTrue(movements.waitForExistence(timeout: 20))
+        tap(movements)
+        tap(app.buttons["mvp.ofx.import"])
+        try selectSyntheticOFX(in: app)
+        let primary = app.buttons["ofx.primary"]
+        XCTAssertTrue(app.navigationBars["Preview"].waitForExistence(timeout: 15))
+        revealOFX(app.descendants(matching: .any).matching(identifier: "ofx.assessment.1").firstMatch, in: app)
+        attachScreen(app, named: "OFX preview")
+        tapOFX(primary, in: app)
+        let duplicate = app.buttons["ofx.reviewDuplicate.1"]
+        revealOFX(duplicate, in: app)
+        attachScreen(app, named: "OFX review")
+        tap(duplicate)
+        let candidates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "ofx.link.1."))
+        tapOFX(candidates.firstMatch, in: app)
+        tapOFX(primary, in: app)
+        let confirm = app.buttons["ofx.primary"]
+        XCTAssertTrue(app.navigationBars["Confirm import"].waitForExistence(timeout: 15))
+        tapOFX(confirm, in: app)
+        let recovery = app.navigationBars["Check pending import"]
+        XCTAssertTrue(recovery.waitForExistence(timeout: 20))
+        attachScreen(app, named: "OFX response lost")
+        app.terminate()
+        app.launch()
+        let result = app.navigationBars["Import result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 25))
+        attachScreen(app, named: "OFX recovered result")
+        tapOFX(app.buttons["ofx.primary"], in: app)
+        tap(home)
+        let balance = app.staticTexts["mvp.account.balance"]
+        XCTAssertTrue(balance.waitForExistence(timeout: 15))
+        XCTAssertTrue(balance.label.contains("131.50"), balance.label)
+        attachScreen(app, named: "OFX updated balance")
+        tap(movements)
+        let refund = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "mvp.history.entry", "Synthetic refund")
+        ).firstMatch
+        revealOFX(refund, in: app)
+        XCTAssertTrue(refund.isHittable, app.debugDescription)
+        attachScreen(app, named: "OFX updated history")
+        tap(app.buttons["mvp.ofx.import"])
+        try selectSyntheticOFX(in: app)
+        XCTAssertTrue(app.navigationBars["Preview"].waitForExistence(timeout: 15))
+        tapOFX(primary, in: app)
+        tapOFX(primary, in: app)
+        XCTAssertTrue(app.navigationBars["Confirm import"].waitForExistence(timeout: 15))
+        tapOFX(primary, in: app)
+        XCTAssertTrue(result.waitForExistence(timeout: 20))
+        attachScreen(app, named: "OFX reimport result")
+        tapOFX(primary, in: app)
+        tap(home)
+        XCTAssertTrue(balance.waitForExistence(timeout: 15))
+        XCTAssertTrue(balance.label.contains("131.50"), balance.label)
+    }
+
+    @MainActor
+    private func revealOFX(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<10 {
+            if element.exists && element.isHittable { return }
+            app.swipeUp()
+        }
+    }
+
+    @MainActor
+    private func tapOFX(_ element: XCUIElement, in app: XCUIApplication) {
+        revealOFX(element, in: app)
+        tap(element)
+    }
+
+    @MainActor
+    private func selectSyntheticOFX(in app: XCUIApplication) throws {
+        tapOFX(app.buttons["ofx.selectFile"], in: app)
+        let file = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "synthetic-import")).firstMatch
+        if !file.waitForExistence(timeout: 3) {
+            let folder = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "Lenver OFX Test")).firstMatch
+            if !folder.exists {
+                tap(app.tabBars.buttons["Browse"].firstMatch)
+                let local = app.staticTexts["On My iPhone"].firstMatch
+                XCTAssertTrue(local.waitForExistence(timeout: 10))
+                tap(local)
+            }
+            XCTAssertTrue(folder.waitForExistence(timeout: 10))
+            tap(folder)
+        }
+        XCTAssertTrue(file.waitForExistence(timeout: 10), app.debugDescription)
+        attachHierarchy(app, named: "OFX file picker hierarchy")
+        let button = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "synthetic-import")).firstMatch
+        let cell = app.cells.matching(NSPredicate(format: "label CONTAINS[c] %@", "synthetic-import")).firstMatch
+        if button.exists { tap(button) }
+        else if cell.exists { tap(cell) }
+        else { file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -60)).tap() }
+    }
+
+    @MainActor
     func testV3HistoryDatePickersFitAtXXXLAgainstLoopbackAPI() throws {
         let app = try launchV234Fixture()
         openV234History(app)

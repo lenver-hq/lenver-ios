@@ -46,6 +46,30 @@ struct LenverLocaleTests {
         #expect(english?.localizedString(forKey: "Amount", value: nil, table: nil) == "Amount")
         #expect(brazilian?.localizedString(forKey: "Saldo atual", value: nil, table: nil) == "Saldo atual")
         #expect(english?.localizedString(forKey: "Saldo atual", value: nil, table: nil) == "Current balance")
+        #expect(brazilian?.localizedString(forKey: "Import statement", value: nil, table: nil) == "Importar extrato")
+        #expect(english?.localizedString(forKey: "Import statement", value: nil, table: nil) == "Import statement")
+        #expect(brazilian?.localizedString(forKey: "Choose an OFX file", value: nil, table: nil) == "Escolher arquivo OFX")
+        #expect(english?.localizedString(forKey: "Choose an OFX file", value: nil, table: nil) == "Choose an OFX file")
+    }
+
+    @Test
+    func ofxActionsResolveInBothSupportedLanguages() {
+        let brazilian = localizedBundle("pt-BR")
+        let english = localizedBundle("en")
+        let actions = [
+            ("Review import", "Revisar importação"),
+            ("Reserve import", "Reservar importação"),
+            ("Confirm import", "Confirmar importação"),
+            ("Check again", "Verificar novamente"),
+            ("Finish", "Concluir"),
+            ("Change decision", "Alterar decisão"),
+            ("Review possible duplicate", "Revisar possível duplicidade"),
+            ("Close original reservation", "Encerrar a reserva original")
+        ]
+        for (key, translation) in actions {
+            #expect(brazilian?.localizedString(forKey: key, value: nil, table: nil) == translation)
+            #expect(english?.localizedString(forKey: key, value: nil, table: nil) == key)
+        }
     }
 
     private func localizedBundle(_ language: String) -> Bundle? {

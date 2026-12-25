@@ -9,6 +9,8 @@ private struct MvpHistoryDayGroup: Identifiable {
 
 struct MvpAccountView: View {
     @State private var viewModel: MvpAccountViewModel
+    @State private var ofxImportViewModel: OfxImportViewModel
+    @State private var showsOfxImport = false
     @State private var confirmsIntentClosure = false
     @State private var amount = ""
     @State private var start = Self.initialCoverageStart
@@ -49,16 +51,21 @@ struct MvpAccountView: View {
     }
 
     init(
-        service: MvpAccountService, session: AuthenticationSession, store: MvpIntentStore,
+        service: MvpAccountService, ofxImportService: OfxImportService,
+        session: AuthenticationSession, store: MvpIntentStore,
         auditIdentity: @escaping () -> (method: String?, appleAvailable: Bool),
         onSignOut: @escaping () -> Void, onOpenIdentity: (() -> Void)? = nil
     ) {
-        _viewModel = State(initialValue: MvpAccountViewModel(
+        let accountModel = MvpAccountViewModel(
             service: service, session: session, store: store, auditIdentity: auditIdentity,
             canSend: {
                 UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable
             }
-        ))
+        )
+        _viewModel = State(initialValue: accountModel)
+        _ofxImportViewModel = State(initialValue: OfxImportViewModel(service: ofxImportService) {
+            await accountModel.refreshAfterRecovery()
+        })
         self.onOpenIdentity = onOpenIdentity
         self.onSignOut = onSignOut
     }
@@ -110,8 +117,21 @@ struct MvpAccountView: View {
                 .concealWhenInactive()
             }
         }
+        .sheet(isPresented: $showsOfxImport) {
+            OfxImportView(model: ofxImportViewModel, accountID: importableAccountID)
+            .interactiveDismissDisabled(
+                ofxImportViewModel.isBusy || ofxImportViewModel.operation != nil
+                    || ofxImportViewModel.intent != nil || !ofxImportViewModel.pendingCheckComplete
+            )
+            .concealWhenInactive()
+        }
         .task {
             await viewModel.load(recover: true, keepSelection: true)
+            if await ofxImportViewModel.recoverPending() {
+                await viewModel.load(recover: false, keepSelection: true)
+                selectedTab = 1
+                showsOfxImport = true
+            }
         }
         .task(id: foregroundRefreshID) {
             guard foregroundRefreshID > 0, scenePhase == .active,
@@ -251,6 +271,17 @@ struct MvpAccountView: View {
             .accessibilityIdentifier("mvp.history.list")
             .privacySensitive()
             .navigationTitle("Movimentações")
+            .toolbar {
+                if importableAccountID != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Import statement", systemImage: "square.and.arrow.down") {
+                            showsOfxImport = true
+                        }
+                        .accessibilityIdentifier("mvp.ofx.import")
+                        .disabled(!ofxImportViewModel.canStartImport)
+                    }
+                }
+            }
             .navigationDestination(for: UUID.self) { entryID in
                 if case let .loaded(summary) = viewModel.state,
                    let entry = viewModel.entries.first(where: { $0.id == entryID }) {
@@ -267,6 +298,11 @@ struct MvpAccountView: View {
             }
             .refreshable { await viewModel.load(recover: false, keepSelection: true) }
         }
+    }
+
+    private var importableAccountID: UUID? {
+        guard case let .loaded(summary) = viewModel.state, summary.status == .available else { return nil }
+        return summary.account?.id
     }
 
     @ViewBuilder
