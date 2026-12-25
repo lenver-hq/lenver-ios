@@ -20,6 +20,7 @@ struct ContentView: View {
     @AppStorage(FirstAccessDestination.storageKey) private var firstAccessDestination = FirstAccessDestination.welcome
     @State private var canShowFirstAccess = false
     @State private var showsDemoAuthentication = false
+    @State private var documentInbox = OfxDocumentInbox()
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var showsIdentity = false
@@ -62,7 +63,30 @@ struct ContentView: View {
             }
         }
         .concealWhenInactive()
+        .onOpenURL { url in
+            guard let environmentID = ofxImportService?.environmentID else { return }
+            let context: OfxDocumentInbox.ReceiptContext
+            if let generation = authenticationViewModel.documentSessionGeneration {
+                context = .authenticated(OfxDocumentSession(generation: generation, environmentID: environmentID))
+            } else if authenticationViewModel.state == .restoring {
+                context = .restoring(environmentID: environmentID)
+            } else {
+                context = .signedOut(environmentID: environmentID)
+            }
+            documentInbox.receive(url, context: context, session: authenticationSession)
+        }
+        .alert("Could not import statement", isPresented: Binding(
+            get: { documentInbox.errorMessage != nil },
+            set: { if !$0 { documentInbox.clearError() } }
+        )) {
+            Button("OK", role: .cancel) { documentInbox.clearError() }
+        } message: {
+            Text(documentInbox.errorMessage ?? "")
+        }
         .task {
+            await Task.detached(priority: .utility) {
+                OfxDeliveredFileCleanup.removeAbandonedCopies()
+            }.value
             if let identityService {
                 do {
                     if let record = try await identityService.deletionStore.load(environment: identityService.environment) {
@@ -100,7 +124,10 @@ struct ContentView: View {
                 identityRefreshID += 1
             }
         }
-        .onChange(of: authenticationViewModel.state) { _, state in
+        .onChange(of: authenticationViewModel.state) { previous, state in
+            if previous == .authenticated && state != .authenticated {
+                documentInbox.clear()
+            }
             if state == .authenticated {
                 firstAccessDestination = .authentication
                 canShowFirstAccess = false
@@ -110,6 +137,11 @@ struct ContentView: View {
             }
             if state == .unauthenticated {
                 Task { await restorePendingDeletionStatus() }
+            }
+        }
+        .onChange(of: authenticationViewModel.documentSessionGeneration) { previous, generation in
+            if let previous, let generation, previous != generation {
+                documentInbox.clear()
             }
         }
     }
@@ -148,17 +180,20 @@ struct ContentView: View {
 
     private var authenticatedContent: some View {
         Group {
-            if let mvpAccountService, let ofxImportService {
+            if let mvpAccountService, let ofxImportService,
+               let generation = authenticationViewModel.documentSessionGeneration {
                 MvpAccountView(
                     service: mvpAccountService, ofxImportService: ofxImportService,
-                    session: authenticationSession,
-                    store: mvpIntentStore,
+                    session: authenticationSession, store: mvpIntentStore,
+                    documentInbox: documentInbox, sessionGeneration: generation,
+                    allowsIncomingPresentation: !showsIdentity && !authenticationViewModel.shouldOfferAppleLink,
                     auditIdentity: {
                         (authenticationViewModel.identityStatus?.authMethod, authenticationViewModel.appleAuthorizationAvailable)
                     },
                     onSignOut: signOut,
                     onOpenIdentity: identityService == nil ? nil : { showsIdentity = true }
                 )
+                .id(generation)
             } else if let transactionService {
                 LegacyTransactionSessionView(service: transactionService, signOut: signOut)
             } else {
@@ -195,6 +230,7 @@ struct ContentView: View {
     }
 
     private func signOut() {
+        documentInbox.clear()
         Task { await authenticationViewModel.logout() }
     }
 

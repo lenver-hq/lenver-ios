@@ -10,6 +10,7 @@ nonisolated struct AppleLinkSession: Equatable, Sendable {
 }
 
 actor AuthenticationSession {
+    static let initialGeneration = 0
     private let service: any AuthenticationServicing
     private let credentialStore: any CredentialStoring
     private var tokens: AuthTokens?
@@ -17,7 +18,7 @@ actor AuthenticationSession {
     private var refreshTask: Task<AuthTokens, Error>?
     private(set) var refreshOperationID: UUID?
     private var credentialMutation: Task<Void, Error>?
-    private var generation = 0
+    private var generation = AuthenticationSession.initialGeneration
     private var passwordEmail: String?
     private var linkOperationID: UUID?
     private var eventContinuations: [UUID: AsyncStream<AuthenticationSessionEvent>.Continuation] = [:]

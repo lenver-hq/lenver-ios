@@ -8,9 +8,19 @@ private struct MvpHistoryDayGroup: Identifiable {
 }
 
 struct MvpAccountView: View {
+    private struct IncomingTrigger: Equatable {
+        let documentID: UUID?
+        let accountID: UUID?
+        let ready: Bool
+        let active: Bool
+        let allowed: Bool
+    }
+
     @State private var viewModel: MvpAccountViewModel
     @State private var ofxImportViewModel: OfxImportViewModel
     @State private var showsOfxImport = false
+    @State private var receivedDocument: OfxReceivedDocument?
+    @State private var receivedAccountID: UUID?
     @State private var confirmsIntentClosure = false
     @State private var amount = ""
     @State private var start = Self.initialCoverageStart
@@ -26,6 +36,10 @@ struct MvpAccountView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private let zone = Self.openingZone
+    private let session: AuthenticationSession
+    private let sessionGeneration: Int
+    private let documentInbox: OfxDocumentInbox
+    private let allowsIncomingPresentation: Bool
     @Environment(\.locale) private var locale
     let onSignOut: () -> Void
     let onOpenIdentity: (() -> Void)?
@@ -53,9 +67,14 @@ struct MvpAccountView: View {
     init(
         service: MvpAccountService, ofxImportService: OfxImportService,
         session: AuthenticationSession, store: MvpIntentStore,
+        documentInbox: OfxDocumentInbox, sessionGeneration: Int, allowsIncomingPresentation: Bool,
         auditIdentity: @escaping () -> (method: String?, appleAvailable: Bool),
         onSignOut: @escaping () -> Void, onOpenIdentity: (() -> Void)? = nil
     ) {
+        self.session = session
+        self.sessionGeneration = sessionGeneration
+        self.documentInbox = documentInbox
+        self.allowsIncomingPresentation = allowsIncomingPresentation
         let accountModel = MvpAccountViewModel(
             service: service, session: session, store: store, auditIdentity: auditIdentity,
             canSend: {
@@ -117,13 +136,25 @@ struct MvpAccountView: View {
                 .concealWhenInactive()
             }
         }
-        .sheet(isPresented: $showsOfxImport) {
-            OfxImportView(model: ofxImportViewModel, accountID: importableAccountID)
+        .sheet(isPresented: $showsOfxImport, onDismiss: {
+            ofxImportViewModel.discardReview()
+            receivedDocument = nil
+            receivedAccountID = nil
+        }) {
+            OfxImportView(
+                model: ofxImportViewModel, accountID: receivedAccountID ?? importableAccountID,
+                sessionGeneration: sessionGeneration, receivedDocument: receivedDocument
+            )
             .interactiveDismissDisabled(
                 ofxImportViewModel.isBusy || ofxImportViewModel.operation != nil
                     || ofxImportViewModel.intent != nil || !ofxImportViewModel.pendingCheckComplete
             )
             .concealWhenInactive()
+        }
+        .task(id: incomingTrigger) {
+            guard incomingTrigger.active, incomingTrigger.allowed, incomingTrigger.ready,
+                  let id = incomingTrigger.documentID else { return }
+            await openReceivedDocument(id)
         }
         .task {
             await viewModel.load(recover: true, keepSelection: true)
@@ -184,6 +215,19 @@ struct MvpAccountView: View {
                     reloadButton
                 }
             case let .loaded(summary):
+                if let id = documentInbox.pendingIDs.first, importableAccountID != nil {
+                    Section {
+                        Button("Review received statement") {
+                            Task { await openReceivedDocument(id, allowUnassigned: true) }
+                        }
+                        .disabled(!ofxImportViewModel.canStartImport)
+                        Button("Discard received statement", role: .destructive) {
+                            documentInbox.discard(id)
+                        }
+                    } header: {
+                        Text("Received OFX statement")
+                    }
+                }
                 accountContent(summary)
                 if let base = summary.base, let accountID = summary.account?.id {
                     baseTools(base, summary: summary, accountID: accountID, suspended: summary.baseSuspended == true)
@@ -303,6 +347,35 @@ struct MvpAccountView: View {
     private var importableAccountID: UUID? {
         guard case let .loaded(summary) = viewModel.state, summary.status == .available else { return nil }
         return summary.account?.id
+    }
+
+    private var incomingTrigger: IncomingTrigger {
+        IncomingTrigger(
+            documentID: documentInbox.automaticID, accountID: importableAccountID,
+            ready: ofxImportViewModel.canStartImport, active: scenePhase == .active,
+            allowed: allowsIncomingPresentation
+        )
+    }
+
+    @MainActor
+    private func openReceivedDocument(_ id: UUID, allowUnassigned: Bool = false) async {
+        guard canPresentReceived, let accountID = importableAccountID else { return }
+        guard await session.hasActiveSession(generation: sessionGeneration),
+              !Task.isCancelled, canPresentReceived, importableAccountID == accountID,
+              let document = documentInbox.take(
+                id, session: OfxDocumentSession(generation: sessionGeneration, environmentID: ofxImportViewModel.environmentID),
+                allowUnassigned: allowUnassigned
+              ) else { return }
+        receivedDocument = document
+        receivedAccountID = accountID
+        selectedTab = 0
+        showsOfxImport = true
+    }
+
+    private var canPresentReceived: Bool {
+        allowsIncomingPresentation && scenePhase == .active && !showsOfxImport
+            && checkBase == nil && viewModel.transactionForm == nil && !confirmsIntentClosure
+            && ofxImportViewModel.canStartImport
     }
 
     @ViewBuilder

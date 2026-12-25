@@ -4,6 +4,60 @@ import Testing
 @testable import Lenver
 
 struct OfxImportServiceTests {
+    @Test @MainActor
+    func receivedDocumentCannotPreviewAfterLogoutOrInAnotherEnvironment() async throws {
+        let baseURL = Self.makeBaseURL()
+        let accountID = UUID()
+        let requests = Mutex<[URLRequest]>([])
+        URLProtocolStub.install(for: baseURL) { request in
+            requests.withLock { $0.append(request) }
+            switch request.url?.path {
+            case "/mvp/ofx-imports/intents":
+                return Self.response(request, body: #"{"intents":[]}"#)
+            case "/mvp/ofx-imports/preview":
+                return Self.response(request, body: Self.previewJSON(accountId: accountID, movementId: UUID()))
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        defer { URLProtocolStub.reset(for: baseURL) }
+        let tokens = AuthTokens(accessToken: "synthetic", refreshToken: "synthetic", tokenType: "Bearer", expiresIn: 900)
+        let session = AuthenticationSession(
+            service: ControlledAuthenticationService(), credentialStore: ControlledCredentialStore(tokens: tokens)
+        )
+        #expect(try await session.restore())
+        let service = OfxImportService(apiClient: APIClient(
+            baseURL: baseURL, session: Self.makeURLSession(), authenticationSession: session
+        ))
+        let model = OfxImportViewModel(service: service)
+        #expect(!(await model.recoverPending()))
+        let document = OfxDocument(id: UUID(), name: "synthetic.ofx", source: "<OFX/>", receivedAt: .now)
+        let oldScope = OfxDocumentSession(generation: 0, environmentID: service.environmentID)
+        let signOut = await session.signOutLocally()
+        #expect(signOut.confirmed)
+        try await session.login(AuthenticationCredentials(email: "synthetic@example.test", password: "synthetic-password"))
+        await #expect(throws: OfxImportServiceError.sessionChanged) {
+            try await service.preview(accountId: UUID(), ofx: document.source, expectedGeneration: oldScope.generation)
+        }
+        await model.importDocument(.init(document: document, session: oldScope), accountID: accountID)
+        #expect(model.errorMessage != nil)
+        let generation = await session.currentGeneration()
+        let otherEnvironment = OfxDocumentSession(generation: generation, environmentID: "synthetic-other")
+        await model.importDocument(.init(document: document, session: otherEnvironment), accountID: accountID)
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".ofx")
+        try Data(document.source.utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        await model.importFile(at: file, accountID: accountID, expectedGeneration: oldScope.generation)
+        #expect(model.preview == nil)
+        #expect(requests.withLock { $0.map { $0.url?.path } } == ["/mvp/ofx-imports/intents"])
+        let current = OfxDocumentSession(generation: generation, environmentID: service.environmentID)
+        await model.importDocument(.init(document: document, session: current), accountID: accountID)
+        #expect(model.preview != nil)
+        #expect(requests.withLock { $0.map { $0.url?.path } } == [
+            "/mvp/ofx-imports/intents", "/mvp/ofx-imports/preview"
+        ])
+    }
+
     @Test
     func previewReserveAndConfirmUseTheSameFrozenKeyAndExplicitDecisions() async throws {
         let accountId = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
@@ -37,7 +91,7 @@ struct OfxImportServiceTests {
         defer { URLProtocolStub.reset(for: baseURL) }
 
         let service = Self.makeService(baseURL: baseURL)
-        let review = try await service.preview(accountId: accountId, ofx: ofx)
+        let review = try await service.preview(accountId: accountId, ofx: ofx, expectedGeneration: nil)
         let decisions = [
             try OfxImportDecision(row: 1, action: .import),
             try OfxImportDecision(row: 2, action: .link, movementId: movementId),
@@ -94,7 +148,7 @@ struct OfxImportServiceTests {
         defer { URLProtocolStub.reset(for: baseURL) }
 
         let service = Self.makeService(baseURL: baseURL)
-        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC REVIEW")
+        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC REVIEW", expectedGeneration: nil)
         let incomplete = [
             try OfxImportDecision(row: 1, action: .import),
             try OfxImportDecision(row: 2, action: .link, movementId: movementId)
@@ -121,7 +175,7 @@ struct OfxImportServiceTests {
 
         let service = Self.makeService(baseURL: previewBaseURL)
         await #expect(throws: OfxImportServiceError.accountMismatch) {
-            try await service.preview(accountId: accountId, ofx: "SYNTHETIC ACCOUNT ISOLATION")
+            try await service.preview(accountId: accountId, ofx: "SYNTHETIC ACCOUNT ISOLATION", expectedGeneration: nil)
         }
     }
 
@@ -141,7 +195,7 @@ struct OfxImportServiceTests {
 
         let firstService = Self.makeService(baseURL: firstBaseURL)
         let secondService = Self.makeService(baseURL: secondBaseURL)
-        let review = try await firstService.preview(accountId: accountId, ofx: "SYNTHETIC ENVIRONMENT ISOLATION")
+        let review = try await firstService.preview(accountId: accountId, ofx: "SYNTHETIC ENVIRONMENT ISOLATION", expectedGeneration: nil)
         let operation = try await firstService.prepareImport(
             review: review,
             decisions: Self.decisions(movementId: movementId)
@@ -190,7 +244,7 @@ struct OfxImportServiceTests {
             authenticationSession: authenticationSession
         )
         let service = OfxImportService(apiClient: apiClient)
-        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC SESSION SCOPE")
+        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC SESSION SCOPE", expectedGeneration: 0)
         let operation = try await service.prepareImport(
             review: review,
             decisions: Self.decisions(movementId: movementId)
@@ -199,11 +253,17 @@ struct OfxImportServiceTests {
         let signOut = await authenticationSession.signOutLocally()
         #expect(signOut.confirmed)
         await #expect(throws: OfxImportServiceError.sessionChanged) {
+            try await service.preview(accountId: accountId, ofx: "SYNTHETIC OLD DOCUMENT", expectedGeneration: 0)
+        }
+        await #expect(throws: OfxImportServiceError.sessionChanged) {
             try await service.reserve(operation)
         }
         try await authenticationSession.login(
             AuthenticationCredentials(email: "synthetic@example.test", password: "synthetic-password")
         )
+        await #expect(throws: OfxImportServiceError.sessionChanged) {
+            try await service.preview(accountId: accountId, ofx: "SYNTHETIC OLD DOCUMENT", expectedGeneration: 0)
+        }
         await #expect(throws: OfxImportServiceError.sessionChanged) {
             try await service.lookupReceipt(for: operation)
         }
@@ -234,7 +294,7 @@ struct OfxImportServiceTests {
         defer { URLProtocolStub.reset(for: baseURL) }
 
         let service = Self.makeService(baseURL: baseURL)
-        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC STALE REVISION")
+        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC STALE REVISION", expectedGeneration: nil)
         let decisions = try Self.decisions(movementId: review.preview.items[1].candidates[0].id)
         let operation = try await service.prepareImport(
             review: review,
@@ -284,7 +344,7 @@ struct OfxImportServiceTests {
         defer { URLProtocolStub.reset(for: baseURL) }
 
         let service = Self.makeService(baseURL: baseURL)
-        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC RESERVATION RETRY")
+        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC RESERVATION RETRY", expectedGeneration: nil)
         let operation = try await service.prepareImport(
             review: review,
             decisions: Self.decisions(movementId: movementId)
@@ -343,7 +403,7 @@ struct OfxImportServiceTests {
         defer { URLProtocolStub.reset(for: baseURL) }
 
         let service = Self.makeService(baseURL: baseURL)
-        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC RECOVERY DOCUMENT")
+        let review = try await service.preview(accountId: accountId, ofx: "SYNTHETIC RECOVERY DOCUMENT", expectedGeneration: nil)
         let operation = try await service.prepareImport(
             review: review,
             decisions: Self.decisions(movementId: movementId)
@@ -728,7 +788,7 @@ struct OfxImportServiceTests {
 
         let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL))
         #expect(!(await model.recoverPending()))
-        await model.importFile(at: fileURL, accountID: accountId)
+        await model.importFile(at: fileURL, accountID: accountId, expectedGeneration: nil)
         #expect(model.preview?.items.count == 4)
         model.choose(row: 2, action: .link, movementID: movementId)
         #expect(model.canReserve)
@@ -813,7 +873,7 @@ struct OfxImportServiceTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL))
         #expect(!(await model.recoverPending()))
-        await model.importFile(at: file, accountID: accountID)
+        await model.importFile(at: file, accountID: accountID, expectedGeneration: nil)
         model.choose(row: 2, action: .link, movementID: candidate)
         await model.reserve()
         let original = try #require(model.operation)
@@ -912,7 +972,7 @@ struct OfxImportServiceTests {
         var refreshes = 0
         let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL)) { refreshes += 1 }
         #expect(!(await model.recoverPending()))
-        await model.importFile(at: file, accountID: accountID)
+        await model.importFile(at: file, accountID: accountID, expectedGeneration: nil)
         model.choose(row: 2, action: .link, movementID: candidate)
         let originalDecision = model.decision(for: 2)
         let reservation = Task { await model.reserve() }
@@ -924,7 +984,7 @@ struct OfxImportServiceTests {
         model.choose(row: 2, action: .ignore)
         model.discardReview()
         await model.reserve()
-        await model.importFile(at: file, accountID: accountID)
+        await model.importFile(at: file, accountID: accountID, expectedGeneration: nil)
         #expect(model.operation == original)
         #expect(model.decision(for: 2) == originalDecision)
         release.signal()
@@ -1026,13 +1086,13 @@ struct OfxImportServiceTests {
         let model = OfxImportViewModel(service: Self.makeService(baseURL: baseURL))
         #expect(!(await model.recoverPending()))
         try Data(String(repeating: "é", count: 32_768).utf8).write(to: file)
-        await model.importFile(at: file, accountID: accountID)
+        await model.importFile(at: file, accountID: accountID, expectedGeneration: nil)
         #expect(previews.withLock { $0 } == 1)
         try Data(String(repeating: "é", count: 32_769).utf8).write(to: file)
-        await model.importFile(at: file, accountID: accountID)
+        await model.importFile(at: file, accountID: accountID, expectedGeneration: nil)
         #expect(previews.withLock { $0 } == 1)
         try Data([0xff, 0xfe]).write(to: file)
-        await model.importFile(at: file, accountID: accountID)
+        await model.importFile(at: file, accountID: accountID, expectedGeneration: nil)
         #expect(previews.withLock { $0 } == 1)
     }
 

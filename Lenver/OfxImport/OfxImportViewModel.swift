@@ -4,7 +4,7 @@ import Observation
 @MainActor
 @Observable
 final class OfxImportViewModel {
-    nonisolated static let maximumFileSize = 65_536
+    nonisolated static let maximumFileSize = OfxDocumentReader.maximumFileSize
 
     private let service: OfxImportService
     private let onFinancialChange: @MainActor () async -> Void
@@ -44,6 +44,7 @@ final class OfxImportViewModel {
     }
 
     var preview: OfxPreview? { review?.preview }
+    var environmentID: String { service.environmentID }
 
     var canReserve: Bool {
         guard canEditReview, let preview else { return false }
@@ -93,48 +94,71 @@ final class OfxImportViewModel {
         errorMessage = String(localized: "The file could not be opened. Choose another OFX file and try again.")
     }
 
-    func importFile(at url: URL, accountID: UUID) async {
+    func importFile(at url: URL, accountID: UUID, expectedGeneration: Int?) async {
         guard canStartImport else { return }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
 
         do {
+            // The picker belongs to the session that presented it.
+            try Task.checkCancellation()
             let readTask = Task.detached(priority: .userInitiated) {
-                try Self.readOFX(at: url)
+                try OfxDocumentReader.read(at: url)
             }
             let source = try await withTaskCancellationHandler {
                 try await readTask.value
             } onCancel: {
                 readTask.cancel()
             }
-            let session = try await service.preview(accountId: accountID, ofx: source)
-            review = session
-            fileName = url.lastPathComponent
-            hasRecoveredOperation = false
-            recoveryUnavailable = false
-            operation = nil
-            intent = nil
-            receipt = nil
-            decisions = Dictionary(uniqueKeysWithValues: session.preview.items.compactMap { item in
-                guard item.status == .eligible,
-                      let decision = try? OfxImportDecision(row: item.row, action: .import) else { return nil }
-                return (item.row, decision)
-            })
-            state = .reviewing
+            try await loadPreview(
+                source: source, name: url.lastPathComponent, accountID: accountID, generation: expectedGeneration
+            )
         } catch is CancellationError {
             return
-        } catch let error as APIError {
-            errorMessage = error.localizedDescription
-        } catch FileReadError.unsupportedType {
-            errorMessage = String(localized: "Choose an OFX file.")
-        } catch FileReadError.tooLarge {
-            errorMessage = String(localized: "This OFX file is too large to import.")
-        } catch FileReadError.empty {
-            errorMessage = String(localized: "The OFX file is empty.")
         } catch {
-            errorMessage = String(localized: "The OFX file could not be read. Check that it is a supported OFX file.")
+            errorMessage = OfxImportMessages.previewFailure(error)
         }
+    }
+
+    func importDocument(_ received: OfxReceivedDocument, accountID: UUID) async {
+        guard canStartImport else { return }
+        isBusy = true
+        errorMessage = nil
+        defer { isBusy = false }
+        do {
+            try Task.checkCancellation()
+            guard received.session.environmentID == service.environmentID else {
+                throw OfxImportServiceError.environmentMismatch
+            }
+            try await loadPreview(
+                source: received.document.source, name: received.document.name,
+                accountID: accountID, generation: received.session.generation
+            )
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = OfxImportMessages.previewFailure(error)
+        }
+    }
+
+    private func loadPreview(source: String, name: String, accountID: UUID, generation: Int?) async throws {
+        try Task.checkCancellation()
+        let session = try await service.preview(accountId: accountID, ofx: source, expectedGeneration: generation)
+        try Task.checkCancellation()
+        review = session
+        fileName = name
+        hasRecoveredOperation = false
+        recoveryUnavailable = false
+        operation = nil
+        intent = nil
+        receipt = nil
+        decisions = Dictionary(uniqueKeysWithValues: session.preview.items.compactMap { item in
+            guard item.status == .eligible,
+                  let decision = try? OfxImportDecision(row: item.row, action: .import) else { return nil }
+            return (item.row, decision)
+        })
+        state = .reviewing
     }
 
     func reserve() async {
@@ -552,42 +576,4 @@ final class OfxImportViewModel {
         String(localized: "Pending imports could not be checked. Try again before starting another import.")
     }
 
-    private enum FileReadError: Error {
-        case unsupportedType
-        case tooLarge
-        case empty
-        case unreadable
-    }
-
-    nonisolated private static func readOFX(at url: URL) throws -> String {
-        try Task.checkCancellation()
-        guard url.pathExtension.lowercased() == "ofx" else { throw FileReadError.unsupportedType }
-        let hasScope = url.startAccessingSecurityScopedResource()
-        defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
-
-        let data: Data
-        do {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            var buffer = Data()
-            while buffer.count <= maximumFileSize {
-                try Task.checkCancellation()
-                let remaining = maximumFileSize + 1 - buffer.count
-                guard let chunk = try handle.read(upToCount: min(8_192, remaining)), !chunk.isEmpty else { break }
-                buffer.append(chunk)
-            }
-            data = buffer
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw FileReadError.unreadable
-        }
-        guard data.count <= maximumFileSize else { throw FileReadError.tooLarge }
-        guard let decoded = String(data: data, encoding: .utf8) else { throw FileReadError.unreadable }
-        let source = decoded.hasPrefix("\u{FEFF}") ? String(decoded.dropFirst()) : decoded
-        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw FileReadError.empty
-        }
-        return source
-    }
 }

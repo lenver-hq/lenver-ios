@@ -9,8 +9,13 @@ nonisolated struct OfxImportService: Sendable {
         self.apiClient = apiClient
     }
 
-    func preview(accountId: UUID, ofx: String) async throws -> OfxImportReviewSession {
-        let generation = await apiClient.currentGeneration()
+    var environmentID: String { apiClient.environmentID }
+
+    func preview(accountId: UUID, ofx: String, expectedGeneration generation: Int?) async throws -> OfxImportReviewSession {
+        try Task.checkCancellation()
+        guard await apiClient.currentGeneration() == generation else {
+            throw OfxImportServiceError.sessionChanged
+        }
         let request = OfxPreviewRequest(accountId: accountId, ofx: ofx)
         let preview: OfxPreview = try await apiClient.post(
             path: "/mvp/ofx-imports/preview",

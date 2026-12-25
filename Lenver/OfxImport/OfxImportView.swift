@@ -15,9 +15,13 @@ struct OfxImportView: View {
 
     private let model: OfxImportViewModel
     private let accountID: UUID?
-    init(model: OfxImportViewModel, accountID: UUID?) {
+    private let sessionGeneration: Int
+    private let receivedDocument: OfxReceivedDocument?
+    init(model: OfxImportViewModel, accountID: UUID?, sessionGeneration: Int, receivedDocument: OfxReceivedDocument? = nil) {
         self.model = model
         self.accountID = accountID
+        self.sessionGeneration = sessionGeneration
+        self.receivedDocument = receivedDocument
     }
 
     var body: some View {
@@ -45,7 +49,7 @@ struct OfxImportView: View {
                     return
                 }
                 Task {
-                    await model.importFile(at: url, accountID: accountID)
+                    await model.importFile(at: url, accountID: accountID, expectedGeneration: sessionGeneration)
                     if model.preview != nil { path = [.preview] }
                 }
             case .failure(let error) where (error as? CocoaError)?.code == .userCancelled:
@@ -74,11 +78,18 @@ struct OfxImportView: View {
             Text("Your decisions for this preview will be discarded.")
         }
         .task {
-            guard model.hasRecoveredOperation, path.isEmpty else { return }
-            if model.receipt != nil || isClosedWithoutEffect {
-                path = [.result]
-            } else {
-                path = [.recovery]
+            guard path.isEmpty else { return }
+            if model.hasRecoveredOperation {
+                if model.receipt != nil || isClosedWithoutEffect {
+                    path = [.result]
+                } else {
+                    path = [.recovery]
+                }
+                return
+            }
+            if let receivedDocument, let accountID {
+                await model.importDocument(receivedDocument, accountID: accountID)
+                if model.preview != nil, !Task.isCancelled { path = [.preview] }
             }
         }
         .alert("Could not import statement", isPresented: errorAlertBinding) {
@@ -233,7 +244,7 @@ struct OfxImportView: View {
     private var confirmation: some View {
         page(title: "Confirm import", step: nil, actionTitle: "Confirm import", actionEnabled: !model.isBusy) {
             Section {
-                Text("The server reserved this exact review. Confirm to create or link the selected movements.")
+                Text("Confirm to import the selected movements or link them to existing ones.")
                 LabeledContent("To import", value: String(model.selectedCount))
                 LabeledContent("To link", value: String(model.linkedCount))
                 LabeledContent("To ignore", value: String(model.ignoredCount))
@@ -244,24 +255,32 @@ struct OfxImportView: View {
             if model.isBusy {
                 Section { ProgressView("Confirming import…") }
             }
+            if model.canCloseReservation && dynamicTypeSize.isAccessibilitySize {
+                Section { cancelReservationButton }
+            }
         } action: {
             await model.confirm()
             routeAfterOperation()
         }
         .navigationBarBackButtonHidden()
         .toolbar {
-            if model.canCloseReservation {
+            if model.canCloseReservation && !dynamicTypeSize.isAccessibilitySize {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cancel reservation", role: .cancel) {
-                        Task {
-                            await model.cancelReservation()
-                            routeAfterOperation()
-                        }
-                    }
-                    .disabled(model.isBusy)
+                    cancelReservationButton
                 }
             }
         }
+    }
+
+    private var cancelReservationButton: some View {
+        Button("Cancel reservation", role: .cancel) {
+            Task {
+                await model.cancelReservation()
+                routeAfterOperation()
+            }
+        }
+        .disabled(model.isBusy)
+        .accessibilityIdentifier("ofx.cancelReservation")
     }
 
     private var recovery: some View {
