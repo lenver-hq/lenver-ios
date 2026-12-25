@@ -6,6 +6,22 @@ The published source includes email/password authentication, Sign in with Apple,
 
 [Read the Lenver case study](https://github.com/lenver-hq/lenver-docs/blob/main/case-studies/lenver/README.md)
 
+### Native onboarding · PR #22
+
+[PR #22](https://github.com/lenver-hq/lenver-ios/pull/22) is merged into
+`main` at [`d1a26d6`](https://github.com/lenver-hq/lenver-ios/commit/d1a26d6).
+Eligible first launches offer direct authentication or an optional native,
+offline demonstration of balance, transactions and balance checks. The demo
+uses clearly labeled synthetic data and creates no financial writes. Starting
+an account opens the existing authentication flow in context. Session
+restoration and the existing financial eligibility and account deletion guards
+retain precedence. Only the first-access destination is persisted.
+
+The recorded focal simulator results are 10/10 passed, with no failures or
+skips. Login and eligibility used fixtures. Manual VoiceOver, full physical
+Release acceptance, isolated staging admission and TestFlight authorization
+remain separate gates. See the [onboarding delivery record](https://github.com/lenver-hq/lenver-docs/blob/main/ios/onboarding.md).
+
 ## Source checkpoint · 18 December 2026
 
 [iOS PR #17](https://github.com/lenver-hq/lenver-ios/pull/17) is merged at [`c7c18ff`](https://github.com/lenver-hq/lenver-ios/commit/c7c18ff9116fb266aaa724c2629a20991dc5ece8). It adds the native visual foundation across transaction entry, Home, and history. The PR records a focused I1B recovery run on an iPhone 17 Pro simulator with iOS 26.5 (1 passed, 0 failed, 0 skipped), plus scoped appearance, Dynamic Type, contrast, and VoiceOver checks. At XXXL, the history search bar partially obscures a transaction description; its full accessibility label remains available. See [accessibility audit limitations](docs/ACCESSIBILITY_AUDIT_LIMITATIONS.md) for the scope and limits.
